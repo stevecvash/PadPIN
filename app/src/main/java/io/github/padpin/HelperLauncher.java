@@ -81,7 +81,8 @@ final class HelperLauncher {
         SharedPreferences p = prefs(c);
         String config = buildConfig(p, dry);
 
-        ShizukuShell.run("mkdir -p " + D + " && rm -f " + D + "/stop && cat > " + D
+        // umask 077 + chmod: only the shell user (the helper itself) can read these files.
+        ShizukuShell.run("umask 077; mkdir -p " + D + " && chmod 700 " + D + " && rm -f " + D + "/stop && cat > " + D
                 + "/padpin.apk.tmp && mv " + D + "/padpin.apk.tmp " + D + "/padpin.apk",
                 new FileInputStream(c.getApplicationInfo().sourceDir), 30);
 
@@ -92,18 +93,18 @@ final class HelperLauncher {
             out.append("Note: this build has no grab tool, so the lock screen will still see the controller.\n");
         }
         if (grabTool != null) {
-            String r = ShizukuShell.run("cat > " + D + "/padgrab.tmp && chmod 755 " + D + "/padgrab.tmp && mv "
+            String r = ShizukuShell.run("umask 077; cat > " + D + "/padgrab.tmp && chmod 700 " + D + "/padgrab.tmp && mv "
                     + D + "/padgrab.tmp " + D + "/padgrab && echo ok", grabTool, 15);
             if (!r.contains("ok")) out.append("Couldn't install the grab tool: ").append(r.trim()).append('\n');
         }
 
-        ShizukuShell.run("cat > " + D + "/config.properties",
+        ShizukuShell.run("umask 077; cat > " + D + "/config.properties",
                 new ByteArrayInputStream(config.getBytes(StandardCharsets.UTF_8)), 10);
-        ShizukuShell.run(KILL_SCRIPT + "; : > " + D + "/helper.log", null, 15);
+        ShizukuShell.run(KILL_SCRIPT + "; umask 077; : > " + D + "/helper.log", null, 15);
         // Subshell + & so the helper is fully detached and this command returns at once.
-        ShizukuShell.run("cd " + D + " && ( CLASSPATH=" + D + "/padpin.apk setsid app_process"
+        ShizukuShell.run("umask 077; cd " + D + " && ( CLASSPATH=" + D + "/padpin.apk setsid app_process"
                 + " /system/bin --nice-name=padpin-helper io.github.padpin.Helper " + D
-                + " > " + D + "/helper.out 2>&1 < /dev/null & ); echo launched", null, 10);
+                + " > " + D + "/helper.out 2>&1 < /dev/null & ); chmod -R go-rwx " + D + "; echo launched", null, 10);
         Thread.sleep(2000);
         out.append(ShizukuShell.run(STATUS_SCRIPT, null, 10).trim());
 
@@ -113,7 +114,9 @@ final class HelperLauncher {
 
     static String stop(Context c) throws Exception {
         prefs(c).edit().putBoolean("helperWanted", false).apply();
-        return ShizukuShell.run(KILL_SCRIPT + "; touch " + D + "/stop; " + STATUS_SCRIPT, null, 15).trim();
+        // Show the final log once, then wipe it so nothing (dry-run presses included) stays on disk.
+        return ShizukuShell.run(KILL_SCRIPT + "; touch " + D + "/stop; " + STATUS_SCRIPT
+                + "; : > " + D + "/helper.log", null, 15).trim();
     }
 
     static String status() throws Exception {
