@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
@@ -22,6 +22,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.11.1
+
+      - name: Build grab tool (native, arm64)
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-}"
+          if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then NDK="$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -n 1)"; fi
+          echo "Using NDK: $NDK"
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" \
+            -O2 -Wall -Wextra -o app/src/main/assets/padgrab native/padgrab.c
+          file app/src/main/assets/padgrab || true
 
       - name: Build debug APK
         run: gradle assembleDebug --stacktrace
