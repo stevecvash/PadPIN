@@ -4,7 +4,7 @@ Unlock an Android gaming handheld with a controller button sequence that types y
 **real Android PIN**. Android's own PIN check (Gatekeeper) stays in charge, so passkeys,
 banking apps and other secure prompts keep working.
 
-## How it works (v0.2)
+## How it works (v0.3)
 
 1. **Map buttons to digits** in the app (D-pad, A/B/X/Y, L1/R1, L2/R2, L3/R3). Start submits,
    Select starts over. Buttons are matched by printed letter, so the Xbox/Retro layout setting
@@ -13,15 +13,22 @@ banking apps and other secure prompts keep working.
    screen-lock PIN in Android Settings.
 3. **Start the helper** (needs Shizuku). It runs in the background as the shell user, reads the
    controller directly, and only acts while the lock screen is showing.
-4. **Unlock:** press power, enter your sequence on the lock screen (don't swipe), press Start.
-   The helper opens Android's PIN pad, clears it, types the digits and presses Enter.
-   Optional: submit automatically after a set number of digits.
+4. **Unlock:** wake the device (power or lid), enter your sequence on the lock screen (don't swipe,
+   don't press Start first), then press Start. The helper opens Android's PIN pad, clears it, types
+   the digits and presses Enter. Optional: submit automatically after a set number of digits.
+5. **Hidden controller (optional, on by default):** while the lock screen is showing, a small
+   native tool (`native/padgrab.c`) takes exclusive access to the controller, so the lock screen
+   doesn't react to your presses. It's released as soon as the device unlocks, and the kernel
+   releases it automatically if the helper ever stops.
+6. **Automatic start (optional):** after a restart, the helper comes back by itself once Shizuku is
+   running, if you last tapped Start helper.
 
 The PIN is never stored. In live mode the helper logs no buttons or digits. Android still
 enforces its normal wrong-attempt lockout, and the touchscreen PIN pad always works.
 
-Limits: the controller can't wake the screen (press power first), and after a restart you must
-start Shizuku and the helper again (the first unlock after a restart is by touch anyway).
+Limits: the controller can't wake the screen (press power or open the lid first). After a restart,
+Shizuku must be running before the helper can come back, and the first unlock after a restart is
+always by touch.
 
 Diagnostic tools from v0.1 are still in the app under **Diagnostics**.
 

@@ -76,18 +76,6 @@ public class MainActivity extends Activity {
     private static final String BUTTON_ORDER =
             "D-pad Up, Down, Left, Right, A, B, X, Y, L1, R1, L2, R2, Start, Select, L3, R3";
 
-    private static final String D = "/data/local/tmp/padpin";
-    private static final String ALIVE = "P=$(cat " + D + "/pid 2>/dev/null); "
-            + "[ -n \"$P\" ] && grep -qE 'padpin|app_process' /proc/$P/cmdline 2>/dev/null";
-    private static final String STATUS_SCRIPT = "if " + ALIVE + "; then echo \"Helper: RUNNING (pid $P)\"; "
-            + "else echo 'Helper: not running'; fi; "
-            + "echo \"Status: $(cat " + D + "/status 2>/dev/null)\"; "
-            + "echo '--- helper log (latest) ---'; tail -n 40 " + D + "/helper.log 2>/dev/null; "
-            + "tail -n 5 " + D + "/helper.out 2>/dev/null";
-    // Bracketed patterns so pkill doesn't match this script's own command line.
-    private static final String KILL_SCRIPT = "pkill -f 'padpin-helpe[r]'; pkill -f 'io.github.padpin.Helpe[r]'; "
-            + "sleep 1; rm -f " + D + "/pid " + D + "/status";
-
     private static final String[] SUGGESTED = {
             "UP", "2", "LEFT", "4", "RIGHT", "6", "DOWN", "8",
             "A", "5", "B", "0", "X", "7", "Y", "9", "L1", "1", "R1", "3"
@@ -311,12 +299,11 @@ public class MainActivity extends Activity {
 
         // 4. Helper
         c.addView(heading("4 - Unlock helper (needs Shizuku)"));
-        c.addView(para("The helper runs in the background, even after you close this app, until you "
-                + "stop it or restart the device. It only acts while the lock screen is showing.\n\n"
-                + "To unlock: press power, then on the lock screen (don't swipe) press your sequence, "
-                + "then Start. Select starts over. Start on its own opens the PIN pad so you can "
-                + "use the touchscreen.\n\n"
-                + "Dry run first: the helper only writes what it sees to the log and types nothing."));
+        c.addView(para("The helper runs in the background and only acts while the lock screen is showing.\n\n"
+                + "To unlock: wake the device (power or lid), press your sequence, then Start. "
+                + "Don't press Start first. Select starts over. Start on its own opens the PIN pad "
+                + "so you can use the touchscreen.\n\n"
+                + "Dry run: the helper only writes what it sees to the log and types nothing."));
         LinearLayout h1 = row();
         h1.addView(helperButton("Dry run", v -> startHelper(true)));
         h1.addView(helperButton("Start helper", v -> startHelper(false)));
@@ -325,8 +312,23 @@ public class MainActivity extends Activity {
         h2.addView(helperButton("Stop helper", v -> stopHelper()));
         h2.addView(helperButton("Helper status", v -> helperStatus()));
         c.addView(h2);
-        c.addView(para("After a restart: start Shizuku, open PadPIN, tap Start helper. The first "
-                + "unlock after a restart is always by touch."));
+        CheckBox grabCheck = new CheckBox(this);
+        grabCheck.setText("Hide the controller from the lock screen (no animations, B can't close the PIN pad)");
+        grabCheck.setChecked(prefs.getBoolean("grab", true));
+        grabCheck.setOnCheckedChangeListener((v, on) -> {
+            prefs.edit().putBoolean("grab", on).apply();
+            toast("Tap Start helper again to apply.");
+        });
+        c.addView(grabCheck);
+        CheckBox autoStartCheck = new CheckBox(this);
+        autoStartCheck.setText("Start the helper automatically after a restart");
+        autoStartCheck.setChecked(prefs.getBoolean("autoStart", false));
+        autoStartCheck.setOnCheckedChangeListener((v, on) -> prefs.edit().putBoolean("autoStart", on).apply());
+        c.addView(autoStartCheck);
+        c.addView(para("The helper keeps running when you close or swipe away this app. With automatic "
+                + "start on, it comes back by itself after a restart as soon as Shizuku is running "
+                + "(only if you last tapped Start helper, not Stop). The first unlock after a "
+                + "restart is always by touch."));
 
         // Log
         c.addView(heading("Log"));
@@ -544,12 +546,7 @@ public class MainActivity extends Activity {
     }
 
     private Map<String, Integer> mapping() {
-        Map<String, Integer> m = new LinkedHashMap<>();
-        for (String b : Buttons.MAPPABLE) {
-            int d = prefs.getInt("map_" + b, -1);
-            if (d >= 0 && d <= 9) m.put(b, d);
-        }
-        return m;
+        return HelperLauncher.mapping(prefs);
     }
 
     private void updateMapSummary() {
@@ -567,9 +564,7 @@ public class MainActivity extends Activity {
     }
 
     private int autoLenSetting() {
-        if (!prefs.getBoolean("autoOn", false)) return 0;
-        int n = prefs.getInt("autoLen", 6);
-        return n >= 4 && n <= 16 ? n : 0;
+        return HelperLauncher.autoLen(prefs);
     }
 
     // ------------------------------------------------------------------ 3: sequence test
@@ -643,17 +638,6 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ 4: helper
 
-    private String buildConfig(boolean dry) {
-        StringBuilder sb = new StringBuilder();
-        for (Map.Entry<String, Integer> e : mapping().entrySet()) {
-            sb.append("map.").append(e.getKey()).append('=').append(e.getValue()).append('\n');
-        }
-        sb.append("autoLen=").append(autoLenSetting()).append('\n');
-        sb.append("dry=").append(dry).append('\n');
-        sb.append("timeoutSec=10\n");
-        return sb.toString();
-    }
-
     private void startHelper(boolean dry) {
         if (!ShizukuShell.hasPermission()) {
             toast("Shizuku isn't ready. See Status.");
@@ -665,33 +649,20 @@ public class MainActivity extends Activity {
         }
         stopCapture();
         stopSeqTest();
-        final String config = buildConfig(dry);
-        final String apk = getApplicationInfo().sourceDir;
         setHelperBusy(true);
         log("");
         log("=== " + (dry ? "Starting helper in DRY RUN" : "Starting helper") + " " + now());
+        final Context app = getApplicationContext();
         new Thread(() -> {
             try {
-                ShizukuShell.run("mkdir -p " + D + " && rm -f " + D + "/stop && cat > " + D
-                        + "/padpin.apk.tmp && mv " + D + "/padpin.apk.tmp " + D + "/padpin.apk",
-                        new FileInputStream(apk), 30);
-                ShizukuShell.run("cat > " + D + "/config.properties",
-                        new ByteArrayInputStream(config.getBytes(StandardCharsets.UTF_8)), 10);
-                ShizukuShell.run(KILL_SCRIPT + "; : > " + D + "/helper.log", null, 15);
-                // Subshell + & so the helper is fully detached and this command returns at once.
-                ShizukuShell.run("cd " + D + " && ( CLASSPATH=" + D + "/padpin.apk setsid app_process"
-                        + " /system/bin --nice-name=padpin-helper io.github.padpin.Helper " + D
-                        + " > " + D + "/helper.out 2>&1 < /dev/null & ); echo launched", null, 10);
-                Thread.sleep(2000);
-                log(ShizukuShell.run(STATUS_SCRIPT, null, 10).trim());
+                log(HelperLauncher.start(app, dry));
                 ui.post(() -> {
                     dryRunActive = dry;
                     if (dry) {
-                        log("Dry run: press buttons now - each one should appear above after you "
-                                + "tap Helper status. Then tap Stop helper.");
-                        log("The dry-run log shows your sequence; tap Clear when you're done.");
+                        log("Dry run: press buttons, then tap Helper status to see them. Tap Stop helper "
+                                + "when done. The dry-run log shows your sequence; tap Clear afterwards.");
                     } else {
-                        log("Helper is live. Lock the device and try: power, your sequence, Start.");
+                        log("Helper is live. Lock the device and try: wake, your sequence, Start.");
                     }
                 });
             } catch (Throwable t) {
@@ -706,10 +677,10 @@ public class MainActivity extends Activity {
         setHelperBusy(true);
         log("");
         log("=== Stopping helper " + now());
+        final Context app = getApplicationContext();
         new Thread(() -> {
             try {
-                String out = ShizukuShell.run(KILL_SCRIPT + "; touch " + D + "/stop; " + STATUS_SCRIPT, null, 15);
-                log(out.trim());
+                log(HelperLauncher.stop(app));
             } catch (Throwable t) {
                 log("Couldn't stop the helper: " + t);
             } finally {
@@ -727,7 +698,7 @@ public class MainActivity extends Activity {
             try {
                 log("");
                 log("=== Helper status " + now());
-                log(ShizukuShell.run(STATUS_SCRIPT, null, 10).trim());
+                log(HelperLauncher.status());
             } catch (Throwable t) {
                 log("Couldn't read helper status: " + t);
             } finally {

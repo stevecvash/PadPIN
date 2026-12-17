@@ -10,6 +10,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -40,6 +41,10 @@ public final class Helper {
     private static int autoLen;
     private static boolean dry;
     private static long timeoutMs;
+    private static boolean grabEnabled;
+
+    private static OutputStream grabCtl;   // stdin of the padgrab tool, null if not in use
+    private static boolean grabbed;
 
     private static final StringBuilder buf = new StringBuilder();
     private static long lastPressMs;
@@ -61,8 +66,10 @@ public final class Helper {
             loadConfig();
             log("helper started - " + (dry ? "DRY RUN (nothing is typed)" : "live")
                     + ", auto-submit " + (autoLen > 0 ? "after " + autoLen + " digits" : "off")
-                    + ", " + map.size() + " buttons mapped");
+                    + ", " + map.size() + " buttons mapped"
+                    + ", hide controller on lock screen " + (grabEnabled ? "on" : "off"));
             startStopWatcher();
+            startLockMonitor();
             startWakeWatchers();
             controllerLoop();
         } catch (Throwable t) {
@@ -91,6 +98,7 @@ public final class Helper {
         autoLen = parseInt(p.getProperty("autoLen"), 0);
         dry = "true".equals(p.getProperty("dry"));
         timeoutMs = parseInt(p.getProperty("timeoutSec"), 10) * 1000L;
+        grabEnabled = !"false".equals(p.getProperty("grab"));
     }
 
     private static int parseInt(String s, int def) {
@@ -154,28 +162,93 @@ public final class Helper {
     }
 
     private static void readController(String ev) throws IOException {
+        File tool = new File(dir, "padgrab");
+        if (grabEnabled && tool.canExecute()) {
+            Process gp = new ProcessBuilder(tool.getPath(), "/dev/input/" + ev).start();
+            Thread err = new Thread(() -> {
+                try (BufferedReader r = new BufferedReader(
+                        new InputStreamReader(gp.getErrorStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = r.readLine()) != null) log("grab tool: " + line);
+                } catch (IOException ignored) {
+                }
+            }, "padpin-grab-err");
+            err.setDaemon(true);
+            err.start();
+            synchronized (Helper.class) {
+                grabCtl = gp.getOutputStream();
+                grabbed = false;
+            }
+            try {
+                readEvents(ev, gp.getInputStream());
+            } finally {
+                synchronized (Helper.class) {
+                    grabCtl = null;
+                    grabbed = false;
+                }
+                gp.destroy();
+            }
+        } else {
+            if (grabEnabled) log("grab tool not found - the lock screen will still see the controller");
+            try (FileInputStream in = new FileInputStream("/dev/input/" + ev)) {
+                readEvents(ev, in);
+            }
+        }
+    }
+
+    private static void readEvents(String ev, InputStream in) throws IOException {
         int hatX = 0;
         int hatY = 0;
         byte[] e = new byte[24]; // struct input_event on 64-bit kernels
-        try (FileInputStream in = new FileInputStream("/dev/input/" + ev)) {
-            while (true) {
-                readFully(in, e);
-                int type = u16(e, 16);
-                int code = u16(e, 18);
-                int value = s32(e, 20);
-                String b = null;
-                if (type == 1 && value == 1) {
-                    boolean xbox = Buttons.isXbox(sys(ev, "name")); // re-read: layout may change
-                    b = Buttons.fromEvdevKey(code, xbox);
-                } else if (type == 3 && code == 16) {          // ABS_HAT0X
-                    if (value != 0 && value != hatX) b = value < 0 ? "LEFT" : "RIGHT";
-                    hatX = value;
-                } else if (type == 3 && code == 17) {          // ABS_HAT0Y
-                    if (value != 0 && value != hatY) b = value < 0 ? "UP" : "DOWN";
-                    hatY = value;
-                }
-                if (b != null) onButton(b);
+        while (true) {
+            readFully(in, e);
+            int type = u16(e, 16);
+            int code = u16(e, 18);
+            int value = s32(e, 20);
+            String b = null;
+            if (type == 1 && value == 1) {
+                boolean xbox = Buttons.isXbox(sys(ev, "name")); // re-read: layout may change
+                b = Buttons.fromEvdevKey(code, xbox);
+            } else if (type == 3 && code == 16) {          // ABS_HAT0X
+                if (value != 0 && value != hatX) b = value < 0 ? "LEFT" : "RIGHT";
+                hatX = value;
+            } else if (type == 3 && code == 17) {          // ABS_HAT0Y
+                if (value != 0 && value != hatY) b = value < 0 ? "UP" : "DOWN";
+                hatY = value;
             }
+            if (b != null) onButton(b);
+        }
+    }
+
+    /**
+     * After power/lid events, and while the controller is hidden, keeps checking the lock
+     * screen so the controller is hidden as soon as it appears and released as soon as
+     * the device unlocks (by sequence or by touch).
+     */
+    private static void startLockMonitor() {
+        Thread t = new Thread(() -> {
+            while (true) {
+                SystemClock.sleep(700);
+                synchronized (Helper.class) {
+                    if (wakeHint || grabbed || (grabEnabled && grabCtl != null && lockKnown && locked)) {
+                        applyGrab(isLocked());
+                    }
+                }
+            }
+        }, "padpin-lock-monitor");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static synchronized void applyGrab(boolean want) {
+        if (!grabEnabled || grabCtl == null || want == grabbed) return;
+        try {
+            grabCtl.write(want ? 'G' : 'U');
+            grabCtl.flush();
+            grabbed = want;
+            log(want ? "controller hidden from the lock screen" : "controller released");
+        } catch (IOException e) {
+            log("couldn't " + (want ? "hide" : "release") + " the controller: " + e.getMessage());
         }
     }
 
@@ -237,6 +310,7 @@ public final class Helper {
         if (dry) log("button " + b);
 
         if (!dry && !isLocked()) {
+            applyGrab(false);
             buf.setLength(0);
             if (!loggedIgnore) {
                 log("presses ignored: device is unlocked");
@@ -244,6 +318,7 @@ public final class Helper {
             }
             return;
         }
+        if (!dry) applyGrab(true);
         if (buf.length() > 0 && now - lastPressMs > timeoutMs) {
             buf.setLength(0);
             if (dry) log("too slow - started over");
@@ -300,12 +375,14 @@ public final class Helper {
     }
 
     /** Lock state check, cached so games don't trigger constant dumpsys calls. */
-    private static boolean isLocked() {
+    private static synchronized boolean isLocked() {
         long now = SystemClock.elapsedRealtime();
         long age = now - lockCheckedAt;
         if (!lockKnown || wakeHint || (locked && age > 1500) || (!locked && age > 60000)) {
+            boolean fromWake = wakeHint;
+            boolean wasKnown = lockKnown;
+            boolean before = locked;
             wakeHint = false;
-            log("checking the lock screen...");
             long t0 = SystemClock.elapsedRealtime();
             String out = exec("/system/bin/dumpsys", "window");
             long ms = SystemClock.elapsedRealtime() - t0;
@@ -326,7 +403,9 @@ public final class Helper {
             lockKnown = true;
             lockCheckedAt = SystemClock.elapsedRealtime();
             loggedIgnore = false;
-            log("lock check: " + (locked ? "LOCKED" : "unlocked") + " - " + how + ", " + ms + " ms");
+            if (fromWake || !wasKnown || before != locked) {
+                log("lock check: " + (locked ? "LOCKED" : "unlocked") + " - " + how + ", " + ms + " ms");
+            }
         }
         return locked;
     }
