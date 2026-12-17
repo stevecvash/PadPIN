@@ -48,6 +48,7 @@ public final class Helper {
     private static boolean locked;
     private static long lockCheckedAt;
     private static volatile boolean wakeHint = true;
+    private static boolean loggedIgnore;
 
     private static final Set<String> watched = Collections.synchronizedSet(new HashSet<>());
 
@@ -192,6 +193,7 @@ public final class Helper {
                         int type = u16(e, 16);
                         int code = u16(e, 18);
                         if ((type == 1 && code == 116) || (type == 5 && code == 0)) { // KEY_POWER, SW_LID
+                            if (!wakeHint) log("power/lid event - will re-check the lock screen");
                             wakeHint = true;
                             clear();
                         }
@@ -236,6 +238,10 @@ public final class Helper {
 
         if (!dry && !isLocked()) {
             buf.setLength(0);
+            if (!loggedIgnore) {
+                log("presses ignored: device is unlocked");
+                loggedIgnore = true;
+            }
             return;
         }
         if (buf.length() > 0 && now - lastPressMs > timeoutMs) {
@@ -250,11 +256,13 @@ public final class Helper {
             return;
         }
         if (Buttons.START.equals(b)) {
+            if (!dry) log("START pressed");
             submit();
             return;
         }
         Integer d = map.get(b);
         if (d == null || buf.length() >= 32) return;
+        if (buf.length() == 0 && !dry) log("lock screen: collecting a sequence");
         buf.append((char) ('0' + d));
         if (autoLen > 0 && buf.length() == autoLen) submit();
     }
@@ -287,6 +295,7 @@ public final class Helper {
         exec(typeCmd.toArray(new String[0]));
 
         log("submitted " + digits.length() + " digits");
+        lockCheckedAt = 0;
         lockKnown = false;
     }
 
@@ -296,24 +305,30 @@ public final class Helper {
         long age = now - lockCheckedAt;
         if (!lockKnown || wakeHint || (locked && age > 1500) || (!locked && age > 60000)) {
             wakeHint = false;
-            Boolean r = queryKeyguard("policy");
-            if (r == null) r = queryKeyguard(null);
-            locked = r != null && r;
+            log("checking the lock screen...");
+            long t0 = SystemClock.elapsedRealtime();
+            String out = exec("/system/bin/dumpsys", "window");
+            long ms = SystemClock.elapsedRealtime() - t0;
+            String how;
+            if (out.contains("isKeyguardShowing=true")) {
+                locked = true;
+                how = "isKeyguardShowing=true";
+            } else if (out.contains("isKeyguardShowing=false")) {
+                locked = false;
+                how = "isKeyguardShowing=false";
+            } else if (out.contains("mShowingLockscreen=true")) {
+                locked = true;
+                how = "mShowingLockscreen=true";
+            } else {
+                locked = false;
+                how = "no lock marker found (" + out.length() + " chars of output)";
+            }
             lockKnown = true;
-            lockCheckedAt = now;
+            lockCheckedAt = SystemClock.elapsedRealtime();
+            loggedIgnore = false;
+            log("lock check: " + (locked ? "LOCKED" : "unlocked") + " - " + how + ", " + ms + " ms");
         }
         return locked;
-    }
-
-    private static Boolean queryKeyguard(String section) {
-        String out = section == null
-                ? exec("/system/bin/dumpsys", "window")
-                : exec("/system/bin/dumpsys", "window", section);
-        if (out.contains("isKeyguardShowing=true")) return true;
-        if (out.contains("isKeyguardShowing=false")) return false;
-        if (out.contains("mShowingLockscreen=true")) return true;
-        if (out.contains("mShowingLockscreen=false")) return false;
-        return null;
     }
 
     // ------------------------------------------------------------------ io helpers
