@@ -1,0 +1,378 @@
+package io.github.padpin;
+
+import android.os.SystemClock;
+
+import java.io.BufferedReader;
+import java.io.EOFException;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Properties;
+import java.util.Set;
+
+/**
+ * Background unlock helper. Started by the app through Shizuku with:
+ *   CLASSPATH=<dir>/padpin.apk app_process /system/bin io.github.padpin.Helper <dir>
+ * so it runs as the shell user, independent of the app.
+ *
+ * It reads the built-in controller directly, turns presses into digits only while the
+ * lock screen is showing, and on submit opens Android's own PIN pad and types them.
+ * Android verifies the PIN. The PIN itself is never stored; in live mode no button
+ * names or digits are written to the log.
+ */
+public final class Helper {
+
+    private static File dir;
+    private static final Map<String, Integer> map = new HashMap<>();
+    private static int autoLen;
+    private static boolean dry;
+    private static long timeoutMs;
+
+    private static final StringBuilder buf = new StringBuilder();
+    private static long lastPressMs;
+
+    private static boolean lockKnown;
+    private static boolean locked;
+    private static long lockCheckedAt;
+    private static volatile boolean wakeHint = true;
+
+    private static final Set<String> watched = Collections.synchronizedSet(new HashSet<>());
+
+    private Helper() {}
+
+    public static void main(String[] args) {
+        dir = new File(args.length > 0 ? args[0] : "/data/local/tmp/padpin");
+        try {
+            writeFile("pid", String.valueOf(android.os.Process.myPid()));
+            loadConfig();
+            log("helper started - " + (dry ? "DRY RUN (nothing is typed)" : "live")
+                    + ", auto-submit " + (autoLen > 0 ? "after " + autoLen + " digits" : "off")
+                    + ", " + map.size() + " buttons mapped");
+            startStopWatcher();
+            startWakeWatchers();
+            controllerLoop();
+        } catch (Throwable t) {
+            log("helper crashed: " + t);
+            status("crashed: " + t);
+            System.exit(1);
+        }
+    }
+
+    // ------------------------------------------------------------------ config
+
+    private static void loadConfig() throws IOException {
+        Properties p = new Properties();
+        try (FileInputStream in = new FileInputStream(new File(dir, "config.properties"))) {
+            p.load(in);
+        }
+        for (String b : Buttons.MAPPABLE) {
+            String v = p.getProperty("map." + b);
+            if (v == null) continue;
+            try {
+                int d = Integer.parseInt(v.trim());
+                if (d >= 0 && d <= 9) map.put(b, d);
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        autoLen = parseInt(p.getProperty("autoLen"), 0);
+        dry = "true".equals(p.getProperty("dry"));
+        timeoutMs = parseInt(p.getProperty("timeoutSec"), 10) * 1000L;
+    }
+
+    private static int parseInt(String s, int def) {
+        try {
+            return s == null ? def : Integer.parseInt(s.trim());
+        } catch (NumberFormatException e) {
+            return def;
+        }
+    }
+
+    // ------------------------------------------------------------------ input devices
+
+    private static String sys(String event, String rel) {
+        try (FileInputStream in = new FileInputStream("/sys/class/input/" + event + "/device/" + rel)) {
+            byte[] b = new byte[256];
+            int n = in.read(b);
+            return n > 0 ? new String(b, 0, n, StandardCharsets.UTF_8).trim() : "";
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    private static List<String> events() {
+        List<String> out = new ArrayList<>();
+        String[] names = new File("/sys/class/input").list();
+        if (names == null) return out;
+        for (String n : names) if (n.startsWith("event")) out.add(n);
+        return out;
+    }
+
+    private static String findController() {
+        String fallback = null;
+        for (String ev : events()) {
+            String name = sys(ev, "name").toLowerCase(Locale.US);
+            if (name.contains("mouse") || name.contains("touch") || name.startsWith("fts")) continue;
+            if ("2022".equalsIgnoreCase(sys(ev, "id/vendor"))) return ev;
+            if (fallback == null && (name.contains("controller") || name.contains("gamepad"))) fallback = ev;
+        }
+        return fallback;
+    }
+
+    private static void controllerLoop() throws InterruptedException {
+        while (true) {
+            String ev = findController();
+            if (ev == null) {
+                status("waiting for the controller");
+                Thread.sleep(2000);
+                continue;
+            }
+            String name = sys(ev, "name");
+            status("listening: " + ev + " \"" + name + "\" (" + (Buttons.isXbox(name) ? "Xbox" : "Retro")
+                    + " layout)" + (dry ? " - DRY RUN" : ""));
+            log("controller: /dev/input/" + ev + " \"" + name + "\"");
+            try {
+                readController(ev);
+            } catch (IOException e) {
+                log("controller went away (" + e.getMessage() + "), looking again");
+            }
+            Thread.sleep(500);
+        }
+    }
+
+    private static void readController(String ev) throws IOException {
+        int hatX = 0;
+        int hatY = 0;
+        byte[] e = new byte[24]; // struct input_event on 64-bit kernels
+        try (FileInputStream in = new FileInputStream("/dev/input/" + ev)) {
+            while (true) {
+                readFully(in, e);
+                int type = u16(e, 16);
+                int code = u16(e, 18);
+                int value = s32(e, 20);
+                String b = null;
+                if (type == 1 && value == 1) {
+                    boolean xbox = Buttons.isXbox(sys(ev, "name")); // re-read: layout may change
+                    b = Buttons.fromEvdevKey(code, xbox);
+                } else if (type == 3 && code == 16) {          // ABS_HAT0X
+                    if (value != 0 && value != hatX) b = value < 0 ? "LEFT" : "RIGHT";
+                    hatX = value;
+                } else if (type == 3 && code == 17) {          // ABS_HAT0Y
+                    if (value != 0 && value != hatY) b = value < 0 ? "UP" : "DOWN";
+                    hatY = value;
+                }
+                if (b != null) onButton(b);
+            }
+        }
+    }
+
+    /** Power key and lid events mean the screen may have locked or woken. */
+    private static void startWakeWatchers() {
+        for (String ev : events()) {
+            String name = sys(ev, "name").toLowerCase(Locale.US);
+            if (!(name.contains("pwrkey") || name.contains("power") || name.contains("hall"))) continue;
+            if (!watched.add(ev)) continue;
+            Thread t = new Thread(() -> {
+                byte[] e = new byte[24];
+                try (FileInputStream in = new FileInputStream("/dev/input/" + ev)) {
+                    while (true) {
+                        readFully(in, e);
+                        int type = u16(e, 16);
+                        int code = u16(e, 18);
+                        if ((type == 1 && code == 116) || (type == 5 && code == 0)) { // KEY_POWER, SW_LID
+                            wakeHint = true;
+                            clear();
+                        }
+                    }
+                } catch (IOException ignored) {
+                    watched.remove(ev);
+                }
+            }, "padpin-wake-" + ev);
+            t.setDaemon(true);
+            t.start();
+        }
+    }
+
+    /** Exits when the app drops a "stop" file, so it can be stopped even if the pid file is lost. */
+    private static void startStopWatcher() {
+        Thread t = new Thread(() -> {
+            File stop = new File(dir, "stop");
+            while (true) {
+                if (stop.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    stop.delete();
+                    log("helper stopped");
+                    status("stopped");
+                    System.exit(0);
+                }
+                SystemClock.sleep(1000);
+            }
+        }, "padpin-stop");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    // ------------------------------------------------------------------ logic
+
+    private static synchronized void clear() {
+        buf.setLength(0);
+    }
+
+    private static synchronized void onButton(String b) {
+        long now = SystemClock.elapsedRealtime();
+        if (dry) log("button " + b);
+
+        if (!dry && !isLocked()) {
+            buf.setLength(0);
+            return;
+        }
+        if (buf.length() > 0 && now - lastPressMs > timeoutMs) {
+            buf.setLength(0);
+            if (dry) log("too slow - started over");
+        }
+        lastPressMs = now;
+
+        if (Buttons.SELECT.equals(b)) {
+            buf.setLength(0);
+            log("SELECT - cleared");
+            return;
+        }
+        if (Buttons.START.equals(b)) {
+            submit();
+            return;
+        }
+        Integer d = map.get(b);
+        if (d == null || buf.length() >= 32) return;
+        buf.append((char) ('0' + d));
+        if (autoLen > 0 && buf.length() == autoLen) submit();
+    }
+
+    private static void submit() {
+        String digits = buf.toString();
+        buf.setLength(0);
+        if (dry) {
+            log("SUBMIT - would open the PIN pad and type " + digits.length() + " digit(s): " + digits);
+            return;
+        }
+        exec("/system/bin/wm", "dismiss-keyguard");
+        if (digits.isEmpty()) {
+            log("START with no digits - opened the PIN pad");
+            return;
+        }
+        SystemClock.sleep(450);
+
+        List<String> clearCmd = new ArrayList<>();
+        clearCmd.add("/system/bin/input");
+        clearCmd.add("keyevent");
+        for (int i = 0; i < 16; i++) clearCmd.add("KEYCODE_DEL");
+        exec(clearCmd.toArray(new String[0]));
+
+        List<String> typeCmd = new ArrayList<>();
+        typeCmd.add("/system/bin/input");
+        typeCmd.add("keyevent");
+        for (int i = 0; i < digits.length(); i++) typeCmd.add("KEYCODE_" + digits.charAt(i));
+        typeCmd.add("KEYCODE_ENTER");
+        exec(typeCmd.toArray(new String[0]));
+
+        log("submitted " + digits.length() + " digits");
+        lockKnown = false;
+    }
+
+    /** Lock state check, cached so games don't trigger constant dumpsys calls. */
+    private static boolean isLocked() {
+        long now = SystemClock.elapsedRealtime();
+        long age = now - lockCheckedAt;
+        if (!lockKnown || wakeHint || (locked && age > 1500) || (!locked && age > 60000)) {
+            wakeHint = false;
+            Boolean r = queryKeyguard("policy");
+            if (r == null) r = queryKeyguard(null);
+            locked = r != null && r;
+            lockKnown = true;
+            lockCheckedAt = now;
+        }
+        return locked;
+    }
+
+    private static Boolean queryKeyguard(String section) {
+        String out = section == null
+                ? exec("/system/bin/dumpsys", "window")
+                : exec("/system/bin/dumpsys", "window", section);
+        if (out.contains("isKeyguardShowing=true")) return true;
+        if (out.contains("isKeyguardShowing=false")) return false;
+        if (out.contains("mShowingLockscreen=true")) return true;
+        if (out.contains("mShowingLockscreen=false")) return false;
+        return null;
+    }
+
+    // ------------------------------------------------------------------ io helpers
+
+    private static String exec(String... cmd) {
+        try {
+            Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader r = new BufferedReader(
+                    new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = r.readLine()) != null) sb.append(line).append('\n');
+            }
+            p.waitFor();
+            return sb.toString();
+        } catch (Exception e) {
+            log("command failed: " + cmd[0] + " " + e);
+            return "";
+        }
+    }
+
+    private static void readFully(InputStream in, byte[] b) throws IOException {
+        int off = 0;
+        while (off < b.length) {
+            int n = in.read(b, off, b.length - off);
+            if (n < 0) throw new EOFException("end of stream");
+            off += n;
+        }
+    }
+
+    private static int u16(byte[] b, int o) {
+        return (b[o] & 0xff) | ((b[o + 1] & 0xff) << 8);
+    }
+
+    private static int s32(byte[] b, int o) {
+        return (b[o] & 0xff) | ((b[o + 1] & 0xff) << 8) | ((b[o + 2] & 0xff) << 16) | (b[o + 3] << 24);
+    }
+
+    private static synchronized void log(String s) {
+        File f = new File(dir, "helper.log");
+        if (f.length() > 200_000) {
+            //noinspection ResultOfMethodCallIgnored
+            f.delete();
+        }
+        String line = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date()) + " " + s + "\n";
+        try (FileOutputStream out = new FileOutputStream(f, true)) {
+            out.write(line.getBytes(StandardCharsets.UTF_8));
+        } catch (IOException ignored) {
+        }
+    }
+
+    private static void status(String s) {
+        writeFile("status", s);
+    }
+
+    private static void writeFile(String name, String content) {
+        try (FileOutputStream out = new FileOutputStream(new File(dir, name))) {
+            out.write(content.getBytes(StandardCharsets.UTF_8));
+        } catch (IOException ignored) {
+        }
+    }
+}

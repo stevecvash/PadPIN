@@ -4,18 +4,26 @@ Unlock an Android gaming handheld with a controller button sequence that types y
 **real Android PIN**. Android's own PIN check (Gatekeeper) stays in charge, so passkeys,
 banking apps and other secure prompts keep working.
 
-This is version 0.1, the **setup lab**. It only collects information:
+## How it works (v0.2)
 
-- **Status:** device, Android version, Shizuku state, controllers found.
-- **Step 1 – Button test:** shows what Android reports for every button, D-pad (hat) and trigger.
-  Needs no special access.
-- **Step 2 – Raw diagnostic (Shizuku):** reads the controller below Android's button mapping,
-  lists key layout files and records how the lock screen reports itself. Read-only.
-- **Step 2 (other way) – Retroid "Run script as root":** saves the same script to Downloads and
-  opens the result files it writes.
-- **Log:** save to Downloads or copy.
+1. **Map buttons to digits** in the app (D-pad, A/B/X/Y, L1/R1, L2/R2, L3/R3). Start submits,
+   Select starts over. Buttons are matched by printed letter, so the Xbox/Retro layout setting
+   doesn't matter.
+2. **Test your sequence** in the app. It shows the PIN your sequence types; set that as your
+   screen-lock PIN in Android Settings.
+3. **Start the helper** (needs Shizuku). It runs in the background as the shell user, reads the
+   controller directly, and only acts while the lock screen is showing.
+4. **Unlock:** press power, enter your sequence on the lock screen (don't swipe), press Start.
+   The helper opens Android's PIN pad, clears it, types the digits and presses Enter.
+   Optional: submit automatically after a set number of digits.
 
-The button-to-digit setup and the unlock helper come next, once the diagnostic results are in.
+The PIN is never stored. In live mode the helper logs no buttons or digits. Android still
+enforces its normal wrong-attempt lockout, and the touchscreen PIN pad always works.
+
+Limits: the controller can't wake the screen (press power first), and after a restart you must
+start Shizuku and the helper again (the first unlock after a restart is by touch anyway).
+
+Diagnostic tools from v0.1 are still in the app under **Diagnostics**.
 
 ## Build the APK without Android Studio
 
@@ -33,8 +41,9 @@ GitHub builds it for you.
 5. Copy the APK to the handheld and install it (allow installs from your file manager), or run
    `adb install app-debug.apk`.
 
-Each build is signed with a fresh debug key, so to install a newer build you may need to
-uninstall the old one first.
+Builds from v0.2 on are signed with the debug key in `keystore/`, so updates install over the
+previous version. (Uninstall v0.1 once first, since it used a different key.) This key is public;
+it's only for testing builds.
 
 ## Using it
 
@@ -45,7 +54,7 @@ uninstall the old one first.
 
 ## Safety
 
-- Nothing in this version changes your lock screen, PIN, settings or system files.
+- PadPIN never changes your PIN or settings. You set the PIN yourself in Android Settings.
 - The diagnostic script is plain text in `app/src/main/assets/rp_duo_diag.sh`. Read it before
   running it as root.
 - Commands sent through Shizuku run with shell (ADB) privileges, or root if Shizuku itself was
