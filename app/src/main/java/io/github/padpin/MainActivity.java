@@ -39,6 +39,7 @@ import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -250,11 +251,63 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cblp.topMargin = dp(10);
         helperCard.addView(grabCheck, cblp);
+        CheckBox hapticCheck = Ui.check(this, "Vibrate for each counted press",
+                prefs.getBoolean("haptics", true));
+        helperCard.addView(hapticCheck);
+        LinearLayout strengthRow = Ui.row(this);
+        strengthRow.setPadding(dp(8), 0, 0, dp(4));
+        strengthRow.addView(Ui.text(this, "Strength", 14, Ui.TEXT, false));
+        SeekBar strength = new SeekBar(this);
+        strength.setMax(90); // 10..100 %
+        int pct = Math.max(10, Math.min(100, prefs.getInt("hapticPct", 70)));
+        strength.setProgress(pct - 10);
+        strength.setProgressTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
+        strength.setThumbTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
+        strength.setKeyProgressIncrement(10);
+        TextView strengthValue = Ui.text(this, pct + "%", 14, Ui.SUB, true);
+        strengthValue.setMinWidth(dp(48));
+        strengthValue.setGravity(Gravity.END);
+        strength.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            private long lastPreview;
+
+            @Override
+            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                int p2 = progress + 10;
+                strengthValue.setText(p2 + "%");
+                prefs.edit().putInt("hapticPct", p2).apply();
+                long now = android.os.SystemClock.uptimeMillis();
+                if (fromUser && now - lastPreview > 150) {
+                    lastPreview = now;
+                    previewVibration();
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar bar) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar bar) {
+                previewVibration();
+                toast("Restart the helper to apply.");
+            }
+        });
+        strengthRow.addView(strength, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        strengthRow.addView(strengthValue);
+        helperCard.addView(strengthRow);
+        hapticCheck.setOnCheckedChangeListener((v, on) -> {
+            prefs.edit().putBoolean("haptics", on).apply();
+            strength.setEnabled(on);
+            toast("Restart the helper to apply.");
+        });
+        strength.setEnabled(hapticCheck.isChecked());
         CheckBox autoStartCheck = Ui.check(this, "Start automatically after a restart",
                 prefs.getBoolean("autoStart", false));
         autoStartCheck.setOnCheckedChangeListener((v, on) -> prefs.edit().putBoolean("autoStart", on).apply());
         helperCard.addView(autoStartCheck);
-        TextView hNote = Ui.text(this, "Keeps running when this app is closed. After a restart it comes "
+        TextView hNote = Ui.text(this, "Vibration: short tap = digit counted, double tap = cleared, "
+                + "long buzz = submitted, nothing = that button has no digit.\n"
+                + "Keeps running when this app is closed. After a restart it comes "
                 + "back once Shizuku is running. The first unlock after a restart is by touch.",
                 12.5f, Ui.SUB, false);
         hNote.setPadding(0, dp(6), 0, 0);
@@ -1146,6 +1199,25 @@ public class MainActivity extends Activity {
             return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception e) {
             return "";
+        }
+    }
+
+    /** Lets you feel the chosen strength: the same short tap the helper uses for a digit. */
+    private void previewVibration() {
+        int amp = HelperLauncher.hapticAmp(prefs);
+        if (ShizukuShell.hasPermission()) {
+            // Same command the helper uses, so it feels identical (and ignores touch-vibration settings).
+            new Thread(() -> {
+                try {
+                    ShizukuShell.run("cmd vibrator_manager synced -f oneshot 40 " + amp, null, 5);
+                } catch (Throwable ignored) {
+                }
+            }, "padpin-preview").start();
+            return;
+        }
+        android.os.Vibrator v = (android.os.Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+        if (v != null && v.hasVibrator()) {
+            v.vibrate(android.os.VibrationEffect.createOneShot(40, amp));
         }
     }
 

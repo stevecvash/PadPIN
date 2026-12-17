@@ -58,8 +58,16 @@ final class HelperLauncher {
         sb.append("autoLen=").append(autoLen(p)).append('\n');
         sb.append("dry=").append(dry).append('\n');
         sb.append("grab=").append(p.getBoolean("grab", true)).append('\n');
+        sb.append("haptics=").append(p.getBoolean("haptics", true)).append('\n');
+        sb.append("hapticAmp=").append(hapticAmp(p)).append('\n');
         sb.append("timeoutSec=10\n");
         return sb.toString();
+    }
+
+    /** Vibration strength as a 1-255 amplitude, from the 10-100 % slider. */
+    static int hapticAmp(SharedPreferences p) {
+        int pct = Math.max(10, Math.min(100, p.getInt("hapticPct", 70)));
+        return Math.max(1, Math.round(255 * pct / 100f));
     }
 
     static boolean isRunning() throws Exception {

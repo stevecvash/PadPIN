@@ -10,8 +10,8 @@ android {
         applicationId 'io.github.padpin'
         minSdk 26
         targetSdk 35
-        versionCode 7
-        versionName '0.4.0'
+        versionCode 9
+        versionName '0.4.2'
     }
 
     // Fixed debug key so new builds install over old ones

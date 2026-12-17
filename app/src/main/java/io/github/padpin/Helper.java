@@ -23,6 +23,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Background unlock helper. Started by the app through Shizuku with:
@@ -42,6 +44,18 @@ public final class Helper {
     private static boolean dry;
     private static long timeoutMs;
     private static boolean grabEnabled;
+    private static boolean haptics;
+    private static int hapticAmp = 180;
+    private static boolean useOldVibratorCmd;
+    private static final ExecutorService buzzer = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "padpin-buzz");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private static final int BUZZ_DIGIT = 1;
+    private static final int BUZZ_CLEAR = 2;
+    private static final int BUZZ_SUBMIT = 3;
 
     private static OutputStream grabCtl;   // stdin of the padgrab tool, null if not in use
     private static boolean grabbed;
@@ -67,7 +81,8 @@ public final class Helper {
             log("helper started - " + (dry ? "DRY RUN (nothing is typed)" : "live")
                     + ", auto-submit " + (autoLen > 0 ? "after " + autoLen + " digits" : "off")
                     + ", " + map.size() + " buttons mapped"
-                    + ", hide controller on lock screen " + (grabEnabled ? "on" : "off"));
+                    + ", hide controller on lock screen " + (grabEnabled ? "on" : "off")
+                    + ", vibration " + (haptics ? "on (strength " + Math.round(hapticAmp * 100f / 255) + "%)" : "off"));
             startStopWatcher();
             startLockMonitor();
             startWakeWatchers();
@@ -99,6 +114,8 @@ public final class Helper {
         dry = "true".equals(p.getProperty("dry"));
         timeoutMs = parseInt(p.getProperty("timeoutSec"), 10) * 1000L;
         grabEnabled = !"false".equals(p.getProperty("grab"));
+        haptics = !"false".equals(p.getProperty("haptics"));
+        hapticAmp = Math.max(1, Math.min(255, parseInt(p.getProperty("hapticAmp"), 180)));
     }
 
     private static int parseInt(String s, int def) {
@@ -328,10 +345,12 @@ public final class Helper {
         if (Buttons.SELECT.equals(b)) {
             buf.setLength(0);
             log("SELECT - cleared");
+            buzz(BUZZ_CLEAR);
             return;
         }
         if (Buttons.START.equals(b)) {
             if (!dry) log("START pressed");
+            buzz(BUZZ_SUBMIT);
             submit();
             return;
         }
@@ -339,6 +358,7 @@ public final class Helper {
         if (d == null || buf.length() >= 32) return;
         if (buf.length() == 0 && !dry) log("lock screen: collecting a sequence");
         buf.append((char) ('0' + d));
+        buzz(BUZZ_DIGIT);
         if (autoLen > 0 && buf.length() == autoLen) submit();
     }
 
@@ -408,6 +428,44 @@ public final class Helper {
             }
         }
         return locked;
+    }
+
+    // ------------------------------------------------------------------ vibration feedback
+
+    /** Queues a vibration so the input loop never waits on it. */
+    private static void buzz(int kind) {
+        if (!haptics) return;
+        buzzer.execute(() -> {
+            switch (kind) {
+                case BUZZ_CLEAR:
+                    vibrate(30);
+                    SystemClock.sleep(110);
+                    vibrate(30);
+                    break;
+                case BUZZ_SUBMIT:
+                    vibrate(90);
+                    break;
+                default:
+                    vibrate(25);
+                    break;
+            }
+        });
+    }
+
+    private static void vibrate(int ms) {
+        if (!useOldVibratorCmd) {
+            // Android 12+: -f plays it even when touch vibration is off.
+            String out = exec("/system/bin/cmd", "vibrator_manager", "synced", "-f", "oneshot",
+                    String.valueOf(ms), String.valueOf(hapticAmp));
+            String low = out.toLowerCase(Locale.US);
+            if (!(low.contains("unknown") || low.contains("error") || low.contains("exception")
+                    || low.contains("can't find service"))) {
+                return;
+            }
+            useOldVibratorCmd = true;
+            log("vibration: switching to the older vibrator command");
+        }
+        exec("/system/bin/cmd", "vibrator", "vibrate", "-f", String.valueOf(ms));
     }
 
     // ------------------------------------------------------------------ io helpers
