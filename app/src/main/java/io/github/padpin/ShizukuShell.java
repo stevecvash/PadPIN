@@ -8,6 +8,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.TimeUnit;
 
 import rikka.shizuku.Shizuku;
 
@@ -55,10 +56,25 @@ final class ShizukuShell {
 
     /**
      * Runs a short shell script, optionally feeding it stdin, and returns its combined output.
+     * Gives up after {@code timeoutSec} seconds so a stuck command can't hang the app.
      * Call from a background thread.
      */
-    static String run(String script, InputStream stdin) throws Exception {
+    static String run(String script, InputStream stdin, int timeoutSec) throws Exception {
         Process p = newProcess(new String[]{"sh", "-c", "exec 2>&1; " + script});
+        final ByteArrayOutputStream bo = new ByteArrayOutputStream();
+        Thread reader = new Thread(() -> {
+            try (InputStream in = p.getInputStream()) {
+                byte[] b = new byte[8192];
+                int n;
+                while ((n = in.read(b)) > 0) {
+                    synchronized (bo) {
+                        if (bo.size() < 1024 * 1024) bo.write(b, 0, n);
+                    }
+                }
+            } catch (IOException ignored) {
+            }
+        }, "padpin-shell-out");
+        reader.start();
         try (OutputStream out = p.getOutputStream()) {
             if (stdin != null) {
                 byte[] b = new byte[65536];
@@ -68,18 +84,16 @@ final class ShizukuShell {
         } finally {
             if (stdin != null) stdin.close();
         }
-        String result = readAll(p.getInputStream());
-        p.waitFor();
-        return result;
-    }
-
-    private static String readAll(InputStream in) throws IOException {
-        ByteArrayOutputStream bo = new ByteArrayOutputStream();
-        byte[] b = new byte[8192];
-        int n;
-        while ((n = in.read(b)) > 0) {
-            if (bo.size() < 1024 * 1024) bo.write(b, 0, n);
+        boolean done = p.waitFor(timeoutSec, TimeUnit.SECONDS);
+        reader.join(done ? 2000 : 200);
+        String result;
+        synchronized (bo) {
+            result = new String(bo.toByteArray(), StandardCharsets.UTF_8);
         }
-        return new String(bo.toByteArray(), StandardCharsets.UTF_8);
+        if (!done) {
+            p.destroy();
+            result += "\n(command timed out after " + timeoutSec + " s)";
+        }
+        return result;
     }
 }

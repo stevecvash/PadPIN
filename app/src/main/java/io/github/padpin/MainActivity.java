@@ -84,7 +84,9 @@ public class MainActivity extends Activity {
             + "echo \"Status: $(cat " + D + "/status 2>/dev/null)\"; "
             + "echo '--- helper log (latest) ---'; tail -n 40 " + D + "/helper.log 2>/dev/null; "
             + "tail -n 5 " + D + "/helper.out 2>/dev/null";
-    private static final String KILL_SCRIPT = "if " + ALIVE + "; then kill $P; sleep 1; fi; rm -f " + D + "/pid";
+    // Bracketed patterns so pkill doesn't match this script's own command line.
+    private static final String KILL_SCRIPT = "pkill -f 'padpin-helpe[r]'; pkill -f 'io.github.padpin.Helpe[r]'; "
+            + "sleep 1; rm -f " + D + "/pid " + D + "/status";
 
     private static final String[] SUGGESTED = {
             "UP", "2", "LEFT", "4", "RIGHT", "6", "DOWN", "8",
@@ -672,14 +674,16 @@ public class MainActivity extends Activity {
             try {
                 ShizukuShell.run("mkdir -p " + D + " && rm -f " + D + "/stop && cat > " + D
                         + "/padpin.apk.tmp && mv " + D + "/padpin.apk.tmp " + D + "/padpin.apk",
-                        new FileInputStream(apk));
+                        new FileInputStream(apk), 30);
                 ShizukuShell.run("cat > " + D + "/config.properties",
-                        new ByteArrayInputStream(config.getBytes(StandardCharsets.UTF_8)));
-                String out = ShizukuShell.run(KILL_SCRIPT + "; : > " + D + "/helper.log; cd " + D
-                        + " && CLASSPATH=" + D + "/padpin.apk nohup setsid app_process /system/bin"
-                        + " --nice-name=padpin-helper io.github.padpin.Helper " + D
-                        + " > " + D + "/helper.out 2>&1 < /dev/null & sleep 2; " + STATUS_SCRIPT, null);
-                log(out.trim());
+                        new ByteArrayInputStream(config.getBytes(StandardCharsets.UTF_8)), 10);
+                ShizukuShell.run(KILL_SCRIPT + "; : > " + D + "/helper.log", null, 15);
+                // Subshell + & so the helper is fully detached and this command returns at once.
+                ShizukuShell.run("cd " + D + " && ( CLASSPATH=" + D + "/padpin.apk setsid app_process"
+                        + " /system/bin --nice-name=padpin-helper io.github.padpin.Helper " + D
+                        + " > " + D + "/helper.out 2>&1 < /dev/null & ); echo launched", null, 10);
+                Thread.sleep(2000);
+                log(ShizukuShell.run(STATUS_SCRIPT, null, 10).trim());
                 ui.post(() -> {
                     dryRunActive = dry;
                     if (dry) {
@@ -704,7 +708,7 @@ public class MainActivity extends Activity {
         log("=== Stopping helper " + now());
         new Thread(() -> {
             try {
-                String out = ShizukuShell.run(KILL_SCRIPT + "; touch " + D + "/stop; " + STATUS_SCRIPT, null);
+                String out = ShizukuShell.run(KILL_SCRIPT + "; touch " + D + "/stop; " + STATUS_SCRIPT, null, 15);
                 log(out.trim());
             } catch (Throwable t) {
                 log("Couldn't stop the helper: " + t);
@@ -723,7 +727,7 @@ public class MainActivity extends Activity {
             try {
                 log("");
                 log("=== Helper status " + now());
-                log(ShizukuShell.run(STATUS_SCRIPT, null).trim());
+                log(ShizukuShell.run(STATUS_SCRIPT, null, 10).trim());
             } catch (Throwable t) {
                 log("Couldn't read helper status: " + t);
             } finally {
