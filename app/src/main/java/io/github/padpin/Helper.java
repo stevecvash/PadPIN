@@ -482,7 +482,57 @@ public final class Helper {
         keys(dels);
     }
 
+    private static long frontCheckedAt;
+    private static boolean frontOk;
+    private static String frontFocus = "";
+    private static long lastBlockLog;
+
+    /**
+     * True only if Android's own lock screen is the focused window and no app covers it.
+     * Checked right before typing so digits can never land in an app. Fails closed: an
+     * unknown or missing focus blocks typing.
+     */
+    private static synchronized boolean lockScreenInFront() {
+        long now = SystemClock.elapsedRealtime();
+        if (now - frontCheckedAt < 250) return frontOk;
+        String out = exec("/system/bin/dumpsys", "window");
+        boolean showing = out.contains("isKeyguardShowing=true") || out.contains("mShowingLockscreen=true");
+        boolean occluded = out.contains("mKeyguardOccluded=true");
+        List<String> focus = new ArrayList<>();
+        int i = 0;
+        while ((i = out.indexOf("mCurrentFocus=", i)) >= 0) {
+            int end = out.indexOf('\n', i);
+            String f = out.substring(i + "mCurrentFocus=".length(), end < 0 ? out.length() : end).trim();
+            if (!f.isEmpty() && !"null".equals(f) && !focus.contains(f)) focus.add(f);
+            i = end < 0 ? out.length() : end;
+        }
+        boolean allSystemUi = !focus.isEmpty();
+        for (String f : focus) {
+            if (!(f.contains("NotificationShade") || f.contains("Keyguard") || f.contains("Bouncer")
+                    || f.contains("StatusBar"))) {
+                allSystemUi = false;
+            }
+        }
+        frontOk = showing && !occluded && allSystemUi;
+        frontFocus = occluded ? "covered by an app" : focus.isEmpty() ? "no focused window" : String.join(", ", focus);
+        frontCheckedAt = now;
+        return frontOk;
+    }
+
     private static void keys(int... codes) {
+        if (!lockScreenInFront()) {
+            synchronized (Helper.class) {
+                padOpen = false;
+                liveCount = 0;
+                buf.setLength(0);
+            }
+            long now = SystemClock.elapsedRealtime();
+            if (now - lastBlockLog > 2000) {
+                lastBlockLog = now;
+                log("typing blocked - Android's lock screen isn't in front (" + frontFocus + ")");
+            }
+            return;
+        }
         KeyInjector.press(fallbackCodes -> {
             List<String> cmd = new ArrayList<>();
             cmd.add("/system/bin/input");
@@ -496,7 +546,7 @@ public final class Helper {
         String digits = buf.toString();
         buf.setLength(0);
         if (dry) {
-            log("SUBMIT - would open the PIN pad and type " + digits.length() + " digit(s): " + digits);
+            log("SUBMIT - would open the PIN pad and type " + digits.length() + " digit(s)");
             return;
         }
         exec("/system/bin/wm", "dismiss-keyguard");
@@ -529,7 +579,11 @@ public final class Helper {
             String out = exec("/system/bin/dumpsys", "window");
             long ms = SystemClock.elapsedRealtime() - t0;
             String how;
-            if (out.contains("isKeyguardShowing=true")) {
+            if (out.contains("mKeyguardOccluded=true")) {
+                // An app (alarm, camera, call...) is shown over the lock screen: leave it alone.
+                locked = false;
+                how = "lock screen covered by an app";
+            } else if (out.contains("isKeyguardShowing=true")) {
                 locked = true;
                 how = "isKeyguardShowing=true";
             } else if (out.contains("isKeyguardShowing=false")) {

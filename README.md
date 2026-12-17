@@ -7,7 +7,7 @@ screen, so passkeys, banking apps and other secure prompts keep working.
 Built and tested on the **Retroid Pocket Duo** (Android 16, firmware 1.0.0.157). Requires
 [Shizuku](https://shizuku.rikka.app/). No root needed.
 
-Current version: **0.6.0 (beta)**
+Current version: **0.6.1 (beta)**
 
 ## Install
 
@@ -66,10 +66,19 @@ The helper keeps running when you close or swipe away the app.
   types what you press, and Android decides whether it's right.
 - **Android's protections stay on.** The normal wrong-attempt lockout still applies, and the
   touchscreen PIN pad always works.
-- **The log stays quiet.** Outside dry runs, the helper never logs which buttons you pressed or
-  which digits it typed. Dry runs do log your presses, so clear the log afterwards.
+- **Digits only go to Android's lock screen.** Right before typing, the helper checks that
+  Android's own lock screen is the window in front and that no app is shown over it (an alarm,
+  camera or call screen, for example). If anything else is in front, it types nothing. The
+  controller is also left alone while an app covers the lock screen.
+- **The helper's files are private.** Its folder and files are readable only by the helper itself
+  (the shell user), not by other apps.
+- **The log stays quiet.** Logs never contain digits. Outside dry runs they don't record which
+  buttons you pressed either. Dry runs do record button names, so the helper's log file is wiped
+  when you tap **Stop helper**. Clear the app's Activity panel afterwards too.
 - **The controller can't get stuck hidden.** If the helper stops or crashes, the system releases
   the controller automatically.
+- **Release builds are locked down.** Releases are signed with a private key that only the release
+  workflow can use, and that workflow pins its third-party actions to exact versions.
 - **It runs with ADB-level access.** The helper runs as the shell user (the same access ADB
   has), or as root if Shizuku was started as root. It lives in `/data/local/tmp/padpin`.
 - **Your mapping reveals a little.** Anyone who sees which button types which digit and watches
@@ -131,6 +140,7 @@ adb shell cat /data/local/tmp/padpin/helper.log
 | Symptom | Likely cause |
 |---|---|
 | Nothing happens on the lock screen | The helper isn't running (check the Helper status in the app). |
+| Log says `typing blocked - Android's lock screen isn't in front` | Something other than the lock screen had focus, so nothing was typed. If this happens on a plain lock screen, please open an issue with the text in brackets after the message. |
 | The clock shows instead of the PIN pad | Check that **Go straight to the PIN pad** is on and that the log shows `woke up - opened the PIN pad`. Waking by anything other than power or the lid always shows the clock; press a digit to open the PIN pad. |
 | Digits appear slowly | The log line `fast typing unavailable` means the helper fell back to the slower `input` command. |
 | Log says `presses ignored: device is unlocked` | The lock screen wasn't detected. While locked, `adb shell "dumpsys window \| grep isKeyguardShowing"` should print `true`. |
