@@ -1,7 +1,9 @@
 name: Build APK
 
+# Test builds on every push. These use a throwaway debug key; install releases instead.
 on:
   push:
+    branches: ['**']
   workflow_dispatch:
 
 jobs:
@@ -30,12 +32,11 @@ jobs:
           echo "Using NDK: $NDK"
           "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" \
             -O2 -Wall -Wextra -o app/src/main/assets/padgrab native/padgrab.c
-          file app/src/main/assets/padgrab || true
 
       - name: Build debug APK
         run: gradle assembleDebug --stacktrace
 
       - uses: actions/upload-artifact@v4
         with:
-          name: PadPIN-apk
+          name: PadPIN-debug-apk
           path: app/build/outputs/apk/debug/*.apk

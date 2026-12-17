@@ -1,0 +1,103 @@
+name: Release
+
+# Push a tag like v0.6.0 to build a signed APK and publish it as a GitHub release.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches the app version
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          VERSION="$(grep -oP "versionName '\K[^']+" app/build.gradle)"
+          echo "Tag: $TAG  App version: $VERSION"
+          if [ "$TAG" != "$VERSION" ]; then
+            echo "::error::Tag v$TAG doesn't match versionName '$VERSION' in app/build.gradle"
+            exit 1
+          fi
+
+      - name: Check signing secrets are set
+        env:
+          KS: ${{ secrets.PADPIN_KEYSTORE_BASE64 }}
+          KSP: ${{ secrets.PADPIN_KEYSTORE_PASSWORD }}
+          KA: ${{ secrets.PADPIN_KEY_ALIAS }}
+          KP: ${{ secrets.PADPIN_KEY_PASSWORD }}
+        run: |
+          missing=""
+          [ -z "$KS" ] && missing="$missing PADPIN_KEYSTORE_BASE64"
+          [ -z "$KSP" ] && missing="$missing PADPIN_KEYSTORE_PASSWORD"
+          [ -z "$KA" ] && missing="$missing PADPIN_KEY_ALIAS"
+          [ -z "$KP" ] && missing="$missing PADPIN_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing"
+            exit 1
+          fi
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+
+      - name: Build grab tool (native, arm64)
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-}"
+          if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then NDK="$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -n 1)"; fi
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" \
+            -O2 -Wall -Wextra -o app/src/main/assets/padgrab native/padgrab.c
+
+      - name: Build signed release APK
+        env:
+          KS_B64: ${{ secrets.PADPIN_KEYSTORE_BASE64 }}
+          PADPIN_KEYSTORE_PASSWORD: ${{ secrets.PADPIN_KEYSTORE_PASSWORD }}
+          PADPIN_KEY_ALIAS: ${{ secrets.PADPIN_KEY_ALIAS }}
+          PADPIN_KEY_PASSWORD: ${{ secrets.PADPIN_KEY_PASSWORD }}
+        run: |
+          export PADPIN_KEYSTORE="$RUNNER_TEMP/release.jks"
+          echo "$KS_B64" | base64 -d > "$PADPIN_KEYSTORE"
+          gradle assembleRelease --stacktrace
+          rm -f "$PADPIN_KEYSTORE"
+
+      - name: Verify signature and prepare files
+        run: |
+          APK="$(ls app/build/outputs/apk/release/*.apk | head -n 1)"
+          OUT="PadPIN-${GITHUB_REF_NAME}.apk"
+          cp "$APK" "$OUT"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$OUT" | tee signer.txt
+          if grep -qi "Android Debug" signer.txt; then echo "::error::APK is debug-signed"; exit 1; fi
+          sha256sum "$OUT" > "$OUT.sha256"
+          CERT="$(grep -m1 'SHA-256 digest' signer.txt | sed 's/.*: //')"
+          {
+            echo "Unlock your handheld with a controller button sequence that types your real Android PIN."
+            echo ""
+            echo "**Beta.** Tested on the Retroid Pocket Duo (Android 16). Requires [Shizuku](https://shizuku.rikka.app/). See the [README](https://github.com/${GITHUB_REPOSITORY}#readme) for setup."
+            echo ""
+            echo "**Install:** download \`$OUT\` below and open it on your device."
+            echo ""
+            echo "Signing certificate SHA-256: \`$CERT\`"
+          } > notes.md
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: PadPIN ${{ github.ref_name }}
+          body_path: notes.md
+          prerelease: ${{ startsWith(github.ref_name, 'v0.') }}
+          generate_release_notes: true
+          files: |
+            PadPIN-${{ github.ref_name }}.apk
+            PadPIN-${{ github.ref_name }}.apk.sha256

@@ -7,7 +7,16 @@ screen, so passkeys, banking apps and other secure prompts keep working.
 Built and tested on the **Retroid Pocket Duo** (Android 16, firmware 1.0.0.157). Requires
 [Shizuku](https://shizuku.rikka.app/). No root needed.
 
-Current version: **0.5.1**
+Current version: **0.6.0 (beta)**
+
+## Install
+
+1. Install and start [Shizuku](https://shizuku.rikka.app/).
+2. Download the latest `PadPIN-v….apk` from [Releases](../../releases) and open it on your device.
+3. Follow [First-time setup](#first-time-setup) below.
+
+Each release lists the SHA-256 fingerprint of its signing certificate, so you can check that an
+APK really comes from this project.
 
 ## Why not a lock screen app?
 
@@ -79,29 +88,24 @@ The helper keeps running when you close or swipe away the app.
 - **Tested on one device.** Built for the Retroid Pocket Duo. Other handhelds may report their
   controller or lock screen differently; the Diagnostics section helps check.
 
-## Build the APK without Android Studio
+## Build it yourself (no Android Studio needed)
 
 GitHub builds it for you.
 
-1. Create a repository on github.com (private is fine).
-2. Upload the contents of this folder (**Add file → Upload files**), including the `.github`,
-   `native`, `keystore` and `app/src/main/res` folders, and commit.
-   If the `.github` folder doesn't upload, create `.github/workflows/build.yml` by hand
-   (**Actions → set up a workflow yourself**) and paste in the file's contents.
-3. Open the **Actions** tab. The **Build APK** run starts automatically (or press
+1. Fork this repository, or upload its contents to a new repository, including the `.github`,
+   `native` and `app/src/main/res` folders.
+2. Open the **Actions** tab. The **Build APK** workflow runs on every push (or press
    **Run workflow**). It takes about 3–5 minutes.
-4. Open the finished run and download **PadPIN-apk** under *Artifacts*. Unzip it to get
-   `app-debug.apk`.
-5. Install it on the handheld: open the APK in a file manager, or run `adb install app-debug.apk`.
+3. Download **PadPIN-debug-apk** under *Artifacts*, unzip it and install `app-debug.apk`.
 
 The workflow also compiles the small native tool (`native/padgrab.c`) that hides the controller.
 
-Builds are signed with the test key in `keystore/`, so new versions install over old ones and
-keep your settings. This key is public and only suitable for testing builds.
+Test builds use a throwaway debug key that changes on every run, so they don't install over
+each other or over official releases. Uninstall first when switching.
 
 ## First-time setup
 
-1. Install and start [Shizuku](https://shizuku.rikka.app/).
+1. Make sure [Shizuku](https://shizuku.rikka.app/) is running.
 2. Open PadPIN and tap **Grant Shizuku access**.
 3. Under **Button digits**, tap **Use suggested** or pick your own digits.
 4. Run **Test your sequence** and note the PIN it shows.
@@ -134,6 +138,57 @@ adb shell cat /data/local/tmp/padpin/helper.log
 | A setting change has no effect | The helper reads settings only when it starts. Tap **Stop helper**, then **Start helper**. |
 | Controller dead after unlocking | It should be released within about 1.5 s. Tap Stop helper to release it at once. |
 
+## Publishing a release (maintainers)
+
+Releases are built and signed by the **Release** workflow when a version tag is pushed. The
+signing key lives only in the repository's encrypted secrets, never in the code.
+
+**One-time key setup** (Windows PowerShell; needs Java, e.g. `winget install Microsoft.OpenJDK.17`,
+then reopen PowerShell). Run these in a private folder, not inside the repository:
+
+```powershell
+keytool -genkeypair -v -keystore padpin-release.jks -alias padpin -keyalg RSA -keysize 4096 -validity 10000
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\padpin-release.jks")) | Set-Clipboard
+```
+
+- The first command creates the key. It asks you to choose a password (typed twice) and for a
+  name and organization, which can be anything.
+- The second command copies the key file to your clipboard as text. It doesn't ask for a
+  password.
+
+Then add four secrets under **Settings › Secrets and variables › Actions › New repository secret**:
+
+| Secret | Value |
+|---|---|
+| `PADPIN_KEYSTORE_BASE64` | Paste the clipboard from the second command |
+| `PADPIN_KEYSTORE_PASSWORD` | The password you chose in the first command |
+| `PADPIN_KEY_ALIAS` | `padpin` |
+| `PADPIN_KEY_PASSWORD` | The same password (if `keytool` asked for a separate key password, use that) |
+
+Not sure which password you typed? Delete `padpin-release.jks`, run both commands again and
+update all four secrets. That's fine until the first release is signed with the key.
+
+Back up `padpin-release.jks` and its password somewhere safe and private. Without them, future
+releases can't update existing installs. Never commit the key or put the password in an issue.
+
+**Each release:**
+
+1. Make sure everything for the release is merged into `main`.
+2. Set `versionName` (and raise `versionCode`) in `app/build.gradle`, and commit to `main`.
+3. Create a tag matching the version, e.g. `v0.6.0`, **on the latest `main`**: on GitHub,
+   **Releases › Draft a new release › Choose a tag › type `v0.6.0` › Create new tag** (target:
+   `main`), then publish. Or with git: `git tag v0.6.0 && git push origin v0.6.0`.
+4. The workflow checks that the tag matches the version, builds a signed APK, and attaches it with
+   a SHA-256 checksum. Versions starting with `0.` are marked as pre-releases. Watch progress in
+   the **Actions** tab; if a secret is missing, the run stops and names it.
+
+If a tag was created on the wrong commit, delete the release and the tag (**Releases › the
+release › Delete**, then **Tags › the tag › Delete**) and create it again.
+
+## License
+
+[MIT](LICENSE). Uses the [Shizuku API](https://github.com/RikkaApps/Shizuku-API) (Apache 2.0).
+
 ## Project layout
 
 | Path | Contents |
@@ -142,4 +197,5 @@ adb shell cat /data/local/tmp/padpin/helper.log
 | `native/padgrab.c` | Reads the controller and takes exclusive control of it while the device is locked |
 | `app/src/main/assets/rp_duo_diag.sh` | Read-only diagnostic script |
 | `app/src/main/res/` | App icon (vector, with a themed-icon layer) |
-| `.github/workflows/build.yml` | GitHub Actions build |
+| `.github/workflows/build.yml` | Test builds on every push |
+| `.github/workflows/release.yml` | Signed release builds on version tags |
