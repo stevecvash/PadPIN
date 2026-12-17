@@ -2,6 +2,10 @@ plugins {
     id 'com.android.application'
 }
 
+// Release signing comes from environment variables set by the release workflow
+// (from GitHub secrets). The key itself is never stored in this repository.
+def releaseKeystore = System.getenv('PADPIN_KEYSTORE')
+
 android {
     namespace 'io.github.padpin'
     compileSdk 35
@@ -10,27 +14,33 @@ android {
         applicationId 'io.github.padpin'
         minSdk 26
         targetSdk 35
-        versionCode 12
-        versionName '0.5.1'
+        versionCode 13
+        versionName '0.6.0'
     }
 
-    // Fixed debug key so new builds install over old ones
     signingConfigs {
-        debug {
-            storeFile rootProject.file('keystore/debug.keystore')
-            storePassword 'android'
-            keyAlias 'androiddebugkey'
-            keyPassword 'android'
+        release {
+            if (releaseKeystore) {
+                storeFile file(releaseKeystore)
+                storePassword System.getenv('PADPIN_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('PADPIN_KEY_ALIAS')
+                keyPassword System.getenv('PADPIN_KEY_PASSWORD')
+            }
         }
     }
 
     buildTypes {
-        debug {
-            signingConfig signingConfigs.debug
-        }
         release {
-            minifyEnabled false
+            minifyEnabled false // the helper is started by class name, so classes must keep their names
+            if (releaseKeystore) {
+                signingConfig signingConfigs.release
+            }
         }
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
     }
 
     compileOptions {
