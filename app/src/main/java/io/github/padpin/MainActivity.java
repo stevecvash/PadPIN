@@ -224,7 +224,7 @@ public class MainActivity extends Activity {
 
         // ---- Helper
         LinearLayout helperCard = Ui.card(this, "Unlock helper",
-                "Wake the device, press your sequence, then Start. Select clears. "
+                "Wake the device (power or lid), press your sequence, then Start. Select clears. "
                         + "Start on its own opens the PIN pad for touch entry.");
         LinearLayout hRow = Ui.row(this);
         helperMainBtn = Ui.button(this, "Start helper", true, v -> {
@@ -251,6 +251,13 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lvlp.topMargin = dp(10);
         helperCard.addView(liveCheck, lvlp);
+        CheckBox openCheck = Ui.check(this, "Go straight to the PIN pad when the device wakes",
+                prefs.getBoolean("autoOpen", true));
+        openCheck.setOnCheckedChangeListener((v, on) -> {
+            prefs.edit().putBoolean("autoOpen", on).apply();
+            toast("Restart the helper to apply.");
+        });
+        helperCard.addView(openCheck);
         CheckBox grabCheck = Ui.check(this, "Hide the controller from the lock screen",
                 prefs.getBoolean("grab", true));
         grabCheck.setOnCheckedChangeListener((v, on) -> {

@@ -61,6 +61,7 @@ final class HelperLauncher {
         sb.append("haptics=").append(p.getBoolean("haptics", true)).append('\n');
         sb.append("hapticPct=").append(hapticPct(p)).append('\n');
         sb.append("typing=").append(p.getBoolean("liveTyping", true) ? "live" : "collect").append('\n');
+        sb.append("autoOpen=").append(p.getBoolean("autoOpen", true)).append('\n');
         sb.append("timeoutSec=10\n");
         return sb.toString();
     }

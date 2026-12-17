@@ -47,6 +47,8 @@ public final class Helper {
     private static boolean grabEnabled;
     private static boolean haptics;
     private static boolean live = true;      // type each press immediately
+    private static boolean autoOpen = true;  // open the PIN pad as soon as the device wakes
+    private static volatile long wakeEventAt; // when the last power/lid event happened (0 = handled)
     private static boolean padOpen;          // live mode: PIN pad opened and cleared for this attempt
     private static int liveCount;            // live mode: digits typed in this attempt
     private static final ExecutorService typer = Executors.newSingleThreadExecutor(r -> {
@@ -92,6 +94,7 @@ public final class Helper {
                     + ", " + map.size() + " buttons mapped"
                     + ", hide controller on lock screen " + (grabEnabled ? "on" : "off")
                     + ", typing " + (live ? "live" : "collect, then submit")
+                    + ", PIN pad on wake " + (autoOpen ? "on" : "off")
                     + ", vibration " + (haptics ? "on (strength " + hapticPct + "%)" : "off"));
             String why = KeyInjector.init();
             log(why == null ? "fast typing ready" : "fast typing unavailable (" + why + ") - using the input command");
@@ -128,6 +131,7 @@ public final class Helper {
         grabEnabled = !"false".equals(p.getProperty("grab"));
         haptics = !"false".equals(p.getProperty("haptics"));
         live = !"collect".equals(p.getProperty("typing"));
+        autoOpen = !"false".equals(p.getProperty("autoOpen"));
         hapticPct = Math.max(10, Math.min(100, parseInt(p.getProperty("hapticPct"), 70)));
     }
 
@@ -258,16 +262,41 @@ public final class Helper {
     private static void startLockMonitor() {
         Thread t = new Thread(() -> {
             while (true) {
-                SystemClock.sleep(700);
+                SystemClock.sleep(250);
                 synchronized (Helper.class) {
                     if (wakeHint || grabbed || (grabEnabled && grabCtl != null && lockKnown && locked)) {
                         applyGrab(isLocked());
+                    }
+                    long at = wakeEventAt;
+                    // Give the screen ~0.35 s to finish turning on (or off) before deciding.
+                    if (at != 0 && SystemClock.elapsedRealtime() - at > 350) {
+                        wakeEventAt = 0;
+                        maybeOpenOnWake();
                     }
                 }
             }
         }, "padpin-lock-monitor");
         t.setDaemon(true);
         t.start();
+    }
+
+    /** After a power/lid event: if the screen is now on and locked, go straight to the PIN pad. */
+    private static void maybeOpenOnWake() {
+        if (!autoOpen || dry || padOpen) return;
+        if (!isLocked() || !screenOn()) return;
+        applyGrab(true);
+        padOpen = true;
+        liveCount = 0;
+        buf.setLength(0);
+        typer.execute(() -> openPad(true));
+        log("woke up - opened the PIN pad");
+    }
+
+    private static boolean screenOn() {
+        String out = exec("/system/bin/dumpsys", "power");
+        if (out.contains("mWakefulness=Awake")) return true;
+        if (out.contains("mWakefulness=Asleep") || out.contains("mWakefulness=Dozing")) return false;
+        return true; // unknown: assume on
     }
 
     private static synchronized void applyGrab(boolean want) {
@@ -298,6 +327,7 @@ public final class Helper {
                         if ((type == 1 && code == 116) || (type == 5 && code == 0)) { // KEY_POWER, SW_LID
                             if (!wakeHint) log("power/lid event - will re-check the lock screen");
                             wakeHint = true;
+                            wakeEventAt = SystemClock.elapsedRealtime();
                             clear();
                             resetLive();
                         }

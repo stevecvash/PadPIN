@@ -7,7 +7,7 @@ screen, so passkeys, banking apps and other secure prompts keep working.
 Built and tested on the **Retroid Pocket Duo** (Android 16, firmware 1.0.0.157). Requires
 [Shizuku](https://shizuku.rikka.app/). No root needed.
 
-Current version: **0.5.0**
+Current version: **0.5.1**
 
 ## Why not a lock screen app?
 
@@ -25,9 +25,12 @@ just lets the controller type it.
    your screen-lock PIN in **Settings › Security › Screen lock** (6+ digits is best).
 3. **Start the helper.** It runs in the background through Shizuku, reads the controller
    directly and only acts while the lock screen is showing.
-4. **Unlock:** wake the device (power button or lid), press your sequence, then press **Start**.
-   - **Live typing (default):** your first digit opens Android's PIN pad, and each press types
-     its digit straight away, so you see the dots fill in. Start presses Enter.
+4. **Unlock:** wake the device (power button or lid), press your sequence on the PIN pad, then
+   press **Start**.
+   - **Straight to the PIN pad (default):** waking with the power button or lid skips the clock
+     and opens Android's PIN pad right away.
+   - **Live typing (default):** each press types its digit straight away, so you see the dots
+     fill in. Start presses Enter.
    - **Collect mode** (live typing off): digits are collected silently and typed all at once
      when you press Start.
    - **Select** clears what you've entered. A pause of more than 10 seconds starts over.
@@ -37,6 +40,7 @@ just lets the controller type it.
 
 | Feature | What it does | Default |
 |---|---|---|
+| **Straight to the PIN pad** | On wake (power button or lid), skips the clock and opens the PIN pad if the device is locked. | On |
 | **Live typing** | Each press types its digit into Android's PIN pad immediately. Off = collect, then type everything on Start. | On |
 | **Hide the controller from the lock screen** | While the lock screen is up, the helper takes exclusive control of the controller, so the lock screen doesn't react (no animations, B can't close the PIN pad). Released as soon as the device unlocks. | On |
 | **Vibration feedback** | Short tap = digit counted, double tap = cleared, long buzz = submitted, nothing = that button has no digit. Buzz length slider: 30–120 ms. | On, 90 ms |
@@ -53,8 +57,8 @@ The helper keeps running when you close or swipe away the app.
   types what you press, and Android decides whether it's right.
 - **Android's protections stay on.** The normal wrong-attempt lockout still applies, and the
   touchscreen PIN pad always works.
-- **The log stays quiet.** In normal (live) mode the helper never logs which buttons you pressed
-  or which digits it typed. Dry runs do log your presses, so clear the log afterwards.
+- **The log stays quiet.** Outside dry runs, the helper never logs which buttons you pressed or
+  which digits it typed. Dry runs do log your presses, so clear the log afterwards.
 - **The controller can't get stuck hidden.** If the helper stops or crashes, the system releases
   the controller automatically.
 - **It runs with ADB-level access.** The helper runs as the shell user (the same access ADB
@@ -68,8 +72,8 @@ The helper keeps running when you close or swipe away the app.
 - **Shizuku has to run before the helper.** After a restart, the helper can only start once
   Shizuku is running. Whether Shizuku starts by itself depends on your Shizuku setup.
 - **The first unlock after a restart is by touch.** Android always requires that.
-- **One press may slip through.** The very first press right after waking can still reach the
-  lock screen before the controller is hidden.
+- **Waking other ways shows the clock.** Straight-to-PIN-pad only triggers on the power button or
+  lid. If something else wakes the screen, your first press opens the PIN pad instead.
 - **Only the lock screen is covered.** PIN prompts inside apps (for example a passkey
   confirmation) still need the touchscreen.
 - **Tested on one device.** Built for the Retroid Pocket Duo. Other handhelds may report their
@@ -103,10 +107,11 @@ keep your settings. This key is public and only suitable for testing builds.
 4. Run **Test your sequence** and note the PIN it shows.
 5. Tap **Dry run**, press a few buttons, then **Refresh**. Each press should appear in the
    Activity log. Tap **Stop helper**.
-6. Tap **Start helper**. Lock and wake the device, press **Start** on its own, and check that
-   the PIN pad opens. Unlock with your current PIN by touch.
+6. Tap **Start helper**. Lock the device, then wake it with the power button or lid. The PIN pad
+   should open by itself after about half a second. Unlock with your current PIN by touch.
 7. Set the PIN from step 4 as your screen lock in Android Settings.
-8. Lock, wake, enter your sequence, press **Start**.
+8. Lock, wake, enter your sequence and press **Start**. You should see the dots fill in and feel
+   a tap for each digit.
 
 After changing any setting, tap **Stop helper**, then **Start helper**. The helper only reads
 its settings when it starts.
@@ -122,9 +127,11 @@ adb shell cat /data/local/tmp/padpin/helper.log
 | Symptom | Likely cause |
 |---|---|
 | Nothing happens on the lock screen | The helper isn't running (check the Helper status in the app). |
+| The clock shows instead of the PIN pad | Check that **Go straight to the PIN pad** is on and that the log shows `woke up - opened the PIN pad`. Waking by anything other than power or the lid always shows the clock; press a digit to open the PIN pad. |
 | Digits appear slowly | The log line `fast typing unavailable` means the helper fell back to the slower `input` command. |
-| Log says `presses ignored: device is unlocked` | The lock screen wasn't detected. Send the output of `adb shell "dumpsys window \| grep isKeyguardShowing"` while locked. |
-| No vibration | Check that vibration is turned on in the app, then restart the helper. |
+| Log says `presses ignored: device is unlocked` | The lock screen wasn't detected. While locked, `adb shell "dumpsys window \| grep isKeyguardShowing"` should print `true`. |
+| No vibration, or too weak | Check that vibration is on in the app, raise **Buzz length**, then restart the helper. |
+| A setting change has no effect | The helper reads settings only when it starts. Tap **Stop helper**, then **Start helper**. |
 | Controller dead after unlocking | It should be released within about 1.5 s. Tap Stop helper to release it at once. |
 
 ## Project layout
