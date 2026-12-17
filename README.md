@@ -143,33 +143,47 @@ adb shell cat /data/local/tmp/padpin/helper.log
 Releases are built and signed by the **Release** workflow when a version tag is pushed. The
 signing key lives only in the repository's encrypted secrets, never in the code.
 
-**One-time key setup** (Windows PowerShell; needs Java, e.g. `winget install Microsoft.OpenJDK.17`):
+**One-time key setup** (Windows PowerShell; needs Java, e.g. `winget install Microsoft.OpenJDK.17`,
+then reopen PowerShell). Run these in a private folder, not inside the repository:
 
 ```powershell
 keytool -genkeypair -v -keystore padpin-release.jks -alias padpin -keyalg RSA -keysize 4096 -validity 10000
 [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\padpin-release.jks")) | Set-Clipboard
 ```
 
+- The first command creates the key. It asks you to choose a password (typed twice) and for a
+  name and organization, which can be anything.
+- The second command copies the key file to your clipboard as text. It doesn't ask for a
+  password.
+
 Then add four secrets under **Settings › Secrets and variables › Actions › New repository secret**:
 
 | Secret | Value |
 |---|---|
 | `PADPIN_KEYSTORE_BASE64` | Paste the clipboard from the second command |
-| `PADPIN_KEYSTORE_PASSWORD` | The password you chose |
+| `PADPIN_KEYSTORE_PASSWORD` | The password you chose in the first command |
 | `PADPIN_KEY_ALIAS` | `padpin` |
-| `PADPIN_KEY_PASSWORD` | The same password |
+| `PADPIN_KEY_PASSWORD` | The same password (if `keytool` asked for a separate key password, use that) |
+
+Not sure which password you typed? Delete `padpin-release.jks`, run both commands again and
+update all four secrets. That's fine until the first release is signed with the key.
 
 Back up `padpin-release.jks` and its password somewhere safe and private. Without them, future
-releases can't update existing installs.
+releases can't update existing installs. Never commit the key or put the password in an issue.
 
 **Each release:**
 
-1. Set `versionName` (and raise `versionCode`) in `app/build.gradle`, and commit.
-2. Create a tag matching the version, e.g. `v0.6.0`: on GitHub, **Releases › Draft a new release ›
-   Choose a tag › type `v0.6.0` › Create new tag**, then publish. Or with git: `git tag v0.6.0 &&
-   git push origin v0.6.0`.
-3. The workflow checks the tag matches the version, builds a signed APK, and attaches it with a
-   SHA-256 checksum. Versions starting with `0.` are marked as pre-releases.
+1. Make sure everything for the release is merged into `main`.
+2. Set `versionName` (and raise `versionCode`) in `app/build.gradle`, and commit to `main`.
+3. Create a tag matching the version, e.g. `v0.6.0`, **on the latest `main`**: on GitHub,
+   **Releases › Draft a new release › Choose a tag › type `v0.6.0` › Create new tag** (target:
+   `main`), then publish. Or with git: `git tag v0.6.0 && git push origin v0.6.0`.
+4. The workflow checks that the tag matches the version, builds a signed APK, and attaches it with
+   a SHA-256 checksum. Versions starting with `0.` are marked as pre-releases. Watch progress in
+   the **Actions** tab; if a secret is missing, the run stops and names it.
+
+If a tag was created on the wrong commit, delete the release and the tag (**Releases › the
+release › Delete**, then **Tags › the tag › Delete**) and create it again.
 
 ## License
 
