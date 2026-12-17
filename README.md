@@ -1,13 +1,14 @@
 # PadPIN
 
-Unlock an Android gaming handheld with a controller button sequence that types your
+Unlock an Android handheld or phone with a controller button sequence that types your
 **real Android PIN**. Android checks the PIN itself, exactly as if you'd typed it on the
 screen, so passkeys, banking apps and other secure prompts keep working.
 
-Built and tested on the **Retroid Pocket Duo** (Android 16, firmware 1.0.0.157). Requires
+Works with built-in controls (gaming handhelds) and with USB or Bluetooth controllers. Built on
+the **Retroid Pocket Duo** (Android 16); see [Device support](#device-support). Requires
 [Shizuku](https://shizuku.rikka.app/). No root needed.
 
-Current version: **0.6.1 (beta)**
+Current version: **0.7.0 (beta)**
 
 > **AI disclosure:** PadPIN's code, documentation and icon were written with Claude, an AI
 > assistant made by Anthropic. See [AI disclosure](#ai-disclosure) for details.
@@ -31,8 +32,9 @@ just lets the controller type it.
 ## How it works
 
 1. **Map buttons to digits.** D-pad, A/B/X/Y, L1/R1, L2/R2 and L3/R3 can each type a digit.
-   Start submits and Select starts over. Buttons are matched by their printed letter, so the
-   Retroid Xbox/Retro layout setting doesn't matter.
+   Start submits and Select starts over. Buttons use Android's own names for your controller
+   (the sequence test shows them). On Retroid handhelds they match the printed letters in both
+   the Xbox and Retro layout settings.
 2. **Test your sequence** in the app. It shows the PIN your sequence types. Set exactly that as
    your screen-lock PIN in **Settings › Security › Screen lock** (6+ digits is best).
 3. **Start the helper.** It runs in the background through Shizuku, reads the controller
@@ -97,8 +99,30 @@ The helper keeps running when you close or swipe away the app.
   lid. If something else wakes the screen, your first press opens the PIN pad instead.
 - **Only the lock screen is covered.** PIN prompts inside apps (for example a passkey
   confirmation) still need the touchscreen.
-- **Tested on one device.** Built for the Retroid Pocket Duo. Other handhelds may report their
-  controller or lock screen differently; the Diagnostics section helps check.
+- **Limited testing.** Fully tested on the Retroid Pocket Duo only. See
+  [Device support](#device-support).
+
+## Device support
+
+PadPIN works with any controller Android recognizes as a gamepad: built-in handheld controls,
+USB controllers and Bluetooth controllers. Several can be connected at once, and controllers
+are picked up when they connect.
+
+- **Button names** come from the same key layout files Android uses, so they match what the
+  app's tests show for your controller.
+- **Retroid handhelds** report A/B and X/Y swapped in the "Xbox" layout setting. PadPIN swaps
+  them back, so the printed letters work in both layouts. Real Xbox controllers aren't affected.
+- **Analog-only triggers** (such as Xbox controllers over Bluetooth) count as pressed past halfway.
+- **Waking** is detected from any power button, wake gesture or lid sensor.
+
+| Device | Status |
+|---|---|
+| Retroid Pocket Duo (Android 16), built-in controls | Tested |
+| Other devices and controllers | Should work; please report results in an issue |
+
+If it doesn't work on your device, start the helper, try an unlock, and include the helper log
+(`adb shell cat /data/local/tmp/padpin/helper.log`) in an issue. Its `controller connected` and
+`watching for wake-ups` lines show what PadPIN found. The log never contains your digits.
 
 ## Build it yourself (no Android Studio needed)
 
@@ -142,7 +166,7 @@ adb shell cat /data/local/tmp/padpin/helper.log
 
 | Symptom | Likely cause |
 |---|---|
-| Nothing happens on the lock screen | The helper isn't running (check the Helper status in the app). |
+| Nothing happens on the lock screen | The helper isn't running (check the Helper status in the app), or it didn't find your controller: the log should show `controller connected`. |
 | Log says `typing blocked - Android's lock screen isn't in front` | Something other than the lock screen had focus, so nothing was typed. If this happens on a plain lock screen, please open an issue with the text in brackets after the message. |
 | The clock shows instead of the PIN pad | Check that **Go straight to the PIN pad** is on and that the log shows `woke up - opened the PIN pad`. Waking by anything other than power or the lid always shows the clock; press a digit to open the PIN pad. |
 | Digits appear slowly | The log line `fast typing unavailable` means the helper fell back to the slower `input` command. |

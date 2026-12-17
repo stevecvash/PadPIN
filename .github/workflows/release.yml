@@ -85,7 +85,7 @@ jobs:
           {
             echo "Unlock your handheld with a controller button sequence that types your real Android PIN."
             echo ""
-            echo "**Beta.** Tested on the Retroid Pocket Duo (Android 16). Requires [Shizuku](https://shizuku.rikka.app/). See the [README](https://github.com/${GITHUB_REPOSITORY}#readme) for setup."
+            echo "**Beta.** Tested on the Retroid Pocket Duo (Android 16); other devices and controllers should work. Requires [Shizuku](https://shizuku.rikka.app/). See the [README](https://github.com/${GITHUB_REPOSITORY}#readme) for setup."
             echo ""
             echo "**Install:** download \`$OUT\` below and open it on your device."
             echo ""
