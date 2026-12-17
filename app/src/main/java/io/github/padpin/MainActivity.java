@@ -224,8 +224,8 @@ public class MainActivity extends Activity {
 
         // ---- Helper
         LinearLayout helperCard = Ui.card(this, "Unlock helper",
-                "Wake the device, press your sequence, then Start. Select starts over. "
-                        + "Don't press Start first.");
+                "Wake the device, press your sequence, then Start. Select clears. "
+                        + "Start on its own opens the PIN pad for touch entry.");
         LinearLayout hRow = Ui.row(this);
         helperMainBtn = Ui.button(this, "Start helper", true, v -> {
             if (Boolean.TRUE.equals(helperRunning)) stopHelper();
@@ -241,6 +241,16 @@ public class MainActivity extends Activity {
         helperButtons.add(helperMainBtn);
         helperButtons.add((Button) hRow.getChildAt(1));
         helperButtons.add((Button) hRow.getChildAt(2));
+        CheckBox liveCheck = Ui.check(this, "Type each press live (dots appear as you press)",
+                prefs.getBoolean("liveTyping", true));
+        liveCheck.setOnCheckedChangeListener((v, on) -> {
+            prefs.edit().putBoolean("liveTyping", on).apply();
+            toast("Restart the helper to apply.");
+        });
+        LinearLayout.LayoutParams lvlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lvlp.topMargin = dp(10);
+        helperCard.addView(liveCheck, lvlp);
         CheckBox grabCheck = Ui.check(this, "Hide the controller from the lock screen",
                 prefs.getBoolean("grab", true));
         grabCheck.setOnCheckedChangeListener((v, on) -> {
@@ -250,13 +260,13 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams cblp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cblp.topMargin = dp(10);
-        helperCard.addView(grabCheck, cblp);
+        helperCard.addView(grabCheck);
         CheckBox hapticCheck = Ui.check(this, "Vibrate for each counted press",
                 prefs.getBoolean("haptics", true));
         helperCard.addView(hapticCheck);
         LinearLayout strengthRow = Ui.row(this);
         strengthRow.setPadding(dp(8), 0, 0, dp(4));
-        strengthRow.addView(Ui.text(this, "Strength", 14, Ui.TEXT, false));
+        strengthRow.addView(Ui.text(this, "Buzz length", 14, Ui.TEXT, false));
         SeekBar strength = new SeekBar(this);
         strength.setMax(90); // 10..100 %
         int pct = Math.max(10, Math.min(100, prefs.getInt("hapticPct", 70)));
@@ -264,8 +274,8 @@ public class MainActivity extends Activity {
         strength.setProgressTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
         strength.setThumbTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
         strength.setKeyProgressIncrement(10);
-        TextView strengthValue = Ui.text(this, pct + "%", 14, Ui.SUB, true);
-        strengthValue.setMinWidth(dp(48));
+        TextView strengthValue = Ui.text(this, HapticTiming.digitMs(pct) + " ms", 14, Ui.SUB, true);
+        strengthValue.setMinWidth(dp(64));
         strengthValue.setGravity(Gravity.END);
         strength.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             private long lastPreview;
@@ -273,7 +283,7 @@ public class MainActivity extends Activity {
             @Override
             public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
                 int p2 = progress + 10;
-                strengthValue.setText(p2 + "%");
+                strengthValue.setText(HapticTiming.digitMs(p2) + " ms");
                 prefs.edit().putInt("hapticPct", p2).apply();
                 long now = android.os.SystemClock.uptimeMillis();
                 if (fromUser && now - lastPreview > 150) {
@@ -305,7 +315,9 @@ public class MainActivity extends Activity {
                 prefs.getBoolean("autoStart", false));
         autoStartCheck.setOnCheckedChangeListener((v, on) -> prefs.edit().putBoolean("autoStart", on).apply());
         helperCard.addView(autoStartCheck);
-        TextView hNote = Ui.text(this, "Vibration: short tap = digit counted, double tap = cleared, "
+        TextView hNote = Ui.text(this, "Live typing off: digits are collected silently and typed when you "
+                + "press Start.\n"
+                + "Vibration: short tap = digit counted, double tap = cleared, "
                 + "long buzz = submitted, nothing = that button has no digit.\n"
                 + "Keeps running when this app is closed. After a restart it comes "
                 + "back once Shizuku is running. The first unlock after a restart is by touch.",
@@ -1202,14 +1214,14 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Lets you feel the chosen strength: the same short tap the helper uses for a digit. */
+    /** Lets you feel the chosen strength: the same tap the helper uses for a digit. */
     private void previewVibration() {
-        int amp = HelperLauncher.hapticAmp(prefs);
+        int ms = HapticTiming.digitMs(HelperLauncher.hapticPct(prefs));
         if (ShizukuShell.hasPermission()) {
             // Same command the helper uses, so it feels identical (and ignores touch-vibration settings).
             new Thread(() -> {
                 try {
-                    ShizukuShell.run("cmd vibrator_manager synced -f oneshot 40 " + amp, null, 5);
+                    ShizukuShell.run("cmd vibrator_manager synced -f oneshot " + ms + " 255", null, 5);
                 } catch (Throwable ignored) {
                 }
             }, "padpin-preview").start();
@@ -1217,7 +1229,7 @@ public class MainActivity extends Activity {
         }
         android.os.Vibrator v = (android.os.Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
         if (v != null && v.hasVibrator()) {
-            v.vibrate(android.os.VibrationEffect.createOneShot(40, amp));
+            v.vibrate(android.os.VibrationEffect.createOneShot(ms, 255));
         }
     }
 

@@ -1,6 +1,7 @@
 package io.github.padpin;
 
 import android.os.SystemClock;
+import android.view.KeyEvent;
 
 import java.io.BufferedReader;
 import java.io.EOFException;
@@ -45,7 +46,15 @@ public final class Helper {
     private static long timeoutMs;
     private static boolean grabEnabled;
     private static boolean haptics;
-    private static int hapticAmp = 180;
+    private static boolean live = true;      // type each press immediately
+    private static boolean padOpen;          // live mode: PIN pad opened and cleared for this attempt
+    private static int liveCount;            // live mode: digits typed in this attempt
+    private static final ExecutorService typer = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "padpin-typer");
+        t.setDaemon(true);
+        return t;
+    });
+    private static int hapticPct = 70;
     private static boolean useOldVibratorCmd;
     private static final ExecutorService buzzer = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "padpin-buzz");
@@ -82,7 +91,10 @@ public final class Helper {
                     + ", auto-submit " + (autoLen > 0 ? "after " + autoLen + " digits" : "off")
                     + ", " + map.size() + " buttons mapped"
                     + ", hide controller on lock screen " + (grabEnabled ? "on" : "off")
-                    + ", vibration " + (haptics ? "on (strength " + Math.round(hapticAmp * 100f / 255) + "%)" : "off"));
+                    + ", typing " + (live ? "live" : "collect, then submit")
+                    + ", vibration " + (haptics ? "on (strength " + hapticPct + "%)" : "off"));
+            String why = KeyInjector.init();
+            log(why == null ? "fast typing ready" : "fast typing unavailable (" + why + ") - using the input command");
             startStopWatcher();
             startLockMonitor();
             startWakeWatchers();
@@ -115,7 +127,8 @@ public final class Helper {
         timeoutMs = parseInt(p.getProperty("timeoutSec"), 10) * 1000L;
         grabEnabled = !"false".equals(p.getProperty("grab"));
         haptics = !"false".equals(p.getProperty("haptics"));
-        hapticAmp = Math.max(1, Math.min(255, parseInt(p.getProperty("hapticAmp"), 180)));
+        live = !"collect".equals(p.getProperty("typing"));
+        hapticPct = Math.max(10, Math.min(100, parseInt(p.getProperty("hapticPct"), 70)));
     }
 
     private static int parseInt(String s, int def) {
@@ -286,6 +299,7 @@ public final class Helper {
                             if (!wakeHint) log("power/lid event - will re-check the lock screen");
                             wakeHint = true;
                             clear();
+                            resetLive();
                         }
                     }
                 } catch (IOException ignored) {
@@ -322,6 +336,11 @@ public final class Helper {
         buf.setLength(0);
     }
 
+    private static synchronized void resetLive() {
+        padOpen = false;
+        liveCount = 0;
+    }
+
     private static synchronized void onButton(String b) {
         long now = SystemClock.elapsedRealtime();
         if (dry) log("button " + b);
@@ -329,6 +348,8 @@ public final class Helper {
         if (!dry && !isLocked()) {
             applyGrab(false);
             buf.setLength(0);
+            padOpen = false;
+            liveCount = 0;
             if (!loggedIgnore) {
                 log("presses ignored: device is unlocked");
                 loggedIgnore = true;
@@ -336,6 +357,10 @@ public final class Helper {
             return;
         }
         if (!dry) applyGrab(true);
+        if (live && !dry) {
+            onLiveButton(b, now);
+            return;
+        }
         if (buf.length() > 0 && now - lastPressMs > timeoutMs) {
             buf.setLength(0);
             if (dry) log("too slow - started over");
@@ -362,6 +387,81 @@ public final class Helper {
         if (autoLen > 0 && buf.length() == autoLen) submit();
     }
 
+    /** Live mode: every press goes straight into Android's PIN pad. */
+    private static void onLiveButton(String b, long now) {
+        boolean stale = padOpen && now - lastPressMs > timeoutMs;
+        lastPressMs = now;
+        if (stale) {
+            padOpen = false;
+            liveCount = 0;
+        }
+
+        if (Buttons.SELECT.equals(b)) {
+            liveCount = 0;
+            buzz(BUZZ_CLEAR);
+            if (padOpen) typer.execute(Helper::clearPad);
+            log("SELECT - cleared");
+            return;
+        }
+        if (Buttons.START.equals(b)) {
+            buzz(BUZZ_SUBMIT);
+            if (!padOpen) {
+                padOpen = true;
+                typer.execute(() -> openPad(true));
+                log("START - opened the PIN pad");
+                return;
+            }
+            final int n = liveCount;
+            liveCount = 0;
+            typer.execute(() -> keys(KeyEvent.KEYCODE_ENTER));
+            log("START - submitted " + n + " digits");
+            lockCheckedAt = 0;
+            return;
+        }
+        Integer d = map.get(b);
+        if (d == null) return;
+        if (!padOpen) {
+            padOpen = true;
+            liveCount = 0;
+            typer.execute(() -> openPad(true));
+            log("lock screen: PIN pad opened, typing live");
+        }
+        final int code = KeyInjector.digit((char) ('0' + d));
+        typer.execute(() -> keys(code));
+        liveCount++;
+        buzz(BUZZ_DIGIT);
+        if (autoLen > 0 && liveCount == autoLen) {
+            final int n = liveCount;
+            liveCount = 0;
+            typer.execute(() -> keys(KeyEvent.KEYCODE_ENTER));
+            log("auto-submitted " + n + " digits");
+            lockCheckedAt = 0;
+        }
+    }
+
+    /** Opens Android's PIN pad and, if asked, clears anything already typed. Runs on the typer thread. */
+    private static void openPad(boolean clearFirst) {
+        exec("/system/bin/wm", "dismiss-keyguard");
+        SystemClock.sleep(400);
+        if (clearFirst) clearPad();
+    }
+
+    private static void clearPad() {
+        int[] dels = new int[16];
+        java.util.Arrays.fill(dels, KeyEvent.KEYCODE_DEL);
+        keys(dels);
+    }
+
+    private static void keys(int... codes) {
+        KeyInjector.press(fallbackCodes -> {
+            List<String> cmd = new ArrayList<>();
+            cmd.add("/system/bin/input");
+            cmd.add("keyevent");
+            for (int c : fallbackCodes) cmd.add(String.valueOf(c));
+            exec(cmd.toArray(new String[0]));
+        }, codes);
+    }
+
     private static void submit() {
         String digits = buf.toString();
         buf.setLength(0);
@@ -375,19 +475,11 @@ public final class Helper {
             return;
         }
         SystemClock.sleep(450);
-
-        List<String> clearCmd = new ArrayList<>();
-        clearCmd.add("/system/bin/input");
-        clearCmd.add("keyevent");
-        for (int i = 0; i < 16; i++) clearCmd.add("KEYCODE_DEL");
-        exec(clearCmd.toArray(new String[0]));
-
-        List<String> typeCmd = new ArrayList<>();
-        typeCmd.add("/system/bin/input");
-        typeCmd.add("keyevent");
-        for (int i = 0; i < digits.length(); i++) typeCmd.add("KEYCODE_" + digits.charAt(i));
-        typeCmd.add("KEYCODE_ENTER");
-        exec(typeCmd.toArray(new String[0]));
+        clearPad();
+        int[] codes = new int[digits.length() + 1];
+        for (int i = 0; i < digits.length(); i++) codes[i] = KeyInjector.digit(digits.charAt(i));
+        codes[digits.length()] = KeyEvent.KEYCODE_ENTER;
+        keys(codes);
 
         log("submitted " + digits.length() + " digits");
         lockCheckedAt = 0;
@@ -435,18 +527,20 @@ public final class Helper {
     /** Queues a vibration so the input loop never waits on it. */
     private static void buzz(int kind) {
         if (!haptics) return;
+        // This motor responds to duration, not amplitude: the slider sets the length (30-120 ms).
+        int digit = HapticTiming.digitMs(hapticPct);
         buzzer.execute(() -> {
             switch (kind) {
                 case BUZZ_CLEAR:
-                    vibrate(30);
-                    SystemClock.sleep(110);
-                    vibrate(30);
+                    vibrate(HapticTiming.clearMs(digit));
+                    SystemClock.sleep(HapticTiming.clearMs(digit) + 110);
+                    vibrate(HapticTiming.clearMs(digit));
                     break;
                 case BUZZ_SUBMIT:
-                    vibrate(90);
+                    vibrate(HapticTiming.submitMs(digit));
                     break;
                 default:
-                    vibrate(25);
+                    vibrate(digit);
                     break;
             }
         });
@@ -456,7 +550,7 @@ public final class Helper {
         if (!useOldVibratorCmd) {
             // Android 12+: -f plays it even when touch vibration is off.
             String out = exec("/system/bin/cmd", "vibrator_manager", "synced", "-f", "oneshot",
-                    String.valueOf(ms), String.valueOf(hapticAmp));
+                    String.valueOf(ms), "255");
             String low = out.toLowerCase(Locale.US);
             if (!(low.contains("unknown") || low.contains("error") || low.contains("exception")
                     || low.contains("can't find service"))) {
