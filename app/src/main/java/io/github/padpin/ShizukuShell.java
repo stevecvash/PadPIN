@@ -8,7 +8,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.TimeUnit;
 
 import rikka.shizuku.Shizuku;
 
@@ -84,7 +83,16 @@ final class ShizukuShell {
         } finally {
             if (stdin != null) stdin.close();
         }
-        boolean done = p.waitFor(timeoutSec, TimeUnit.SECONDS);
+        // Shizuku's process object doesn't support waitFor(timeout), so wait on a thread instead.
+        Thread waiter = new Thread(() -> {
+            try {
+                p.waitFor();
+            } catch (InterruptedException ignored) {
+            }
+        }, "padpin-shell-wait");
+        waiter.start();
+        waiter.join(timeoutSec * 1000L);
+        boolean done = !waiter.isAlive();
         reader.join(done ? 2000 : 200);
         String result;
         synchronized (bo) {
