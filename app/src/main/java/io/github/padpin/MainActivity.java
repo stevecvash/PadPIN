@@ -87,7 +87,12 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
 
     private LinearLayout split;
-    private TextView statusView;
+    private TextView shizukuChip;
+    private TextView helperChip;
+    private TextView padChip;
+    private Button helperMainBtn;
+    private LinearLayout diagBody;
+    private Boolean helperRunning = null;
     private TextView bannerView;
     private TextView logView;
     private ScrollView logScroll;
@@ -139,6 +144,9 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences("padpin", MODE_PRIVATE);
+        getWindow().getDecorView().setBackgroundColor(Ui.BG);
+        getWindow().setStatusBarColor(Ui.BG);
+        getWindow().setNavigationBarColor(Ui.BG);
         setContentView(buildUi());
 
         Shizuku.addBinderReceivedListenerSticky(binderReceived);
@@ -154,6 +162,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refreshStatus();
+        checkHelperQuietly();
     }
 
     @Override
@@ -177,51 +186,99 @@ public class MainActivity extends Activity {
 
     private View buildUi() {
         split = new LinearLayout(this);
+        split.setBackgroundColor(Ui.BG);
+        int pad = dp(16);
 
         ScrollView controlsScroll = new ScrollView(this);
+        controlsScroll.setFillViewport(true);
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(16);
-        c.setPadding(pad, pad, pad, pad);
+        c.setPadding(dp(20), dp(18), dp(12), dp(24));
         controlsScroll.addView(c);
 
-        c.addView(title("PadPIN"));
-        c.addView(para("Unlock with a controller button sequence. Each button types one digit of "
-                + "your real Android PIN, so Android checks it and passkeys keep working. "
-                + "Your PIN is never stored."));
+        // ---- Header
+        c.addView(Ui.text(this, "PadPIN", 28, Ui.TEXT, true));
+        TextView tagline = Ui.text(this, "Unlock with a controller sequence that types your real PIN. "
+                + "Android checks it, so passkeys keep working. Your PIN is never stored.", 14, Ui.SUB, false);
+        tagline.setPadding(0, dp(4), 0, dp(8));
+        c.addView(tagline);
+        LinearLayout chips = Ui.row(this);
+        shizukuChip = Ui.chip(this);
+        helperChip = Ui.chip(this);
+        padChip = Ui.chip(this);
+        Ui.addGapped(chips, shizukuChip);
+        Ui.addGapped(chips, helperChip);
+        Ui.addGapped(chips, padChip);
+        c.addView(chips);
+        grantBtn = Ui.button(this, "Grant Shizuku access", true, v -> requestShizuku());
+        LinearLayout grantRow = Ui.row(this);
+        Ui.addGapped(grantRow, grantBtn);
+        c.addView(grantRow);
 
-        // Status
-        statusView = para("");
-        statusView.setTypeface(Typeface.MONOSPACE);
-        c.addView(heading("Status"));
-        c.addView(statusView);
-        LinearLayout statusRow = row();
-        statusRow.addView(button("Refresh", v -> refreshStatus()));
-        grantBtn = button("Grant Shizuku access", v -> requestShizuku());
-        statusRow.addView(grantBtn);
-        c.addView(statusRow);
-
-        bannerView = new TextView(this);
-        bannerView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        bannerView.setTypeface(Typeface.DEFAULT_BOLD);
-        bannerView.setTextColor(Color.BLACK);
-        bannerView.setBackgroundColor(0xFFFFD54F);
-        bannerView.setPadding(pad, pad, pad, pad);
+        bannerView = Ui.text(this, "", 17, 0xFF1A1300, true);
+        bannerView.setBackground(Ui.rect(this, Ui.WARN, 0, 0, 14));
+        bannerView.setPadding(pad, dp(12), pad, dp(12));
         bannerView.setVisibility(View.GONE);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        blp.topMargin = dp(12);
-        c.addView(bannerView, blp);
+        addCard(c, bannerView);
 
-        // 1. Mapping
-        c.addView(heading("1 - Choose a digit for each button"));
-        c.addView(para("Start submits and Select starts over, so they can't be used as digits. "
-                + "Buttons are matched by their printed letter, so Xbox or Retro layout doesn't matter."));
-        String[] choices = {"-", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"};
-        for (String b : Buttons.MAPPABLE) {
-            LinearLayout r = row();
-            TextView label = para(Buttons.label(b));
-            r.addView(label, new LinearLayout.LayoutParams(dp(190), ViewGroup.LayoutParams.WRAP_CONTENT));
+        // ---- Helper
+        LinearLayout helperCard = Ui.card(this, "Unlock helper",
+                "Wake the device, press your sequence, then Start. Select starts over. "
+                        + "Don't press Start first.");
+        LinearLayout hRow = Ui.row(this);
+        helperMainBtn = Ui.button(this, "Start helper", true, v -> {
+            if (Boolean.TRUE.equals(helperRunning)) stopHelper();
+            else startHelper(false);
+        });
+        Ui.addGapped(hRow, helperMainBtn);
+        Ui.addGapped(hRow, Ui.button(this, "Dry run", false, v -> startHelper(true)));
+        Ui.addGapped(hRow, Ui.button(this, "Refresh", false, v -> {
+            refreshStatus();
+            helperStatus();
+        }));
+        helperCard.addView(hRow);
+        helperButtons.add(helperMainBtn);
+        helperButtons.add((Button) hRow.getChildAt(1));
+        helperButtons.add((Button) hRow.getChildAt(2));
+        CheckBox grabCheck = Ui.check(this, "Hide the controller from the lock screen",
+                prefs.getBoolean("grab", true));
+        grabCheck.setOnCheckedChangeListener((v, on) -> {
+            prefs.edit().putBoolean("grab", on).apply();
+            toast("Restart the helper to apply.");
+        });
+        LinearLayout.LayoutParams cblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cblp.topMargin = dp(10);
+        helperCard.addView(grabCheck, cblp);
+        CheckBox autoStartCheck = Ui.check(this, "Start automatically after a restart",
+                prefs.getBoolean("autoStart", false));
+        autoStartCheck.setOnCheckedChangeListener((v, on) -> prefs.edit().putBoolean("autoStart", on).apply());
+        helperCard.addView(autoStartCheck);
+        TextView hNote = Ui.text(this, "Keeps running when this app is closed. After a restart it comes "
+                + "back once Shizuku is running. The first unlock after a restart is by touch.",
+                12.5f, Ui.SUB, false);
+        hNote.setPadding(0, dp(6), 0, 0);
+        helperCard.addView(hNote);
+        addCard(c, helperCard);
+
+        // ---- Mapping
+        LinearLayout mapCard = Ui.card(this, "Button digits",
+                "Matched by printed letter, so Xbox or Retro layout doesn't matter. "
+                        + "Start submits and Select clears, so they can't be digits.");
+        String[] choices = {"\u2013", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"};
+        LinearLayout gridRow = null;
+        for (int i = 0; i < Buttons.MAPPABLE.length; i++) {
+            String b = Buttons.MAPPABLE[i];
+            if (i % 2 == 0) {
+                gridRow = new LinearLayout(this);
+                gridRow.setOrientation(LinearLayout.HORIZONTAL);
+                mapCard.addView(gridRow);
+            }
+            LinearLayout cell = Ui.row(this);
+            cell.setBackground(Ui.rect(this, Ui.INSET, 0, 0, 10));
+            cell.setPadding(dp(12), dp(2), dp(4), dp(2));
+            TextView label = Ui.text(this, Buttons.label(b), 14, Ui.TEXT, false);
+            cell.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             Spinner s = new Spinner(this);
             ArrayAdapter<String> ad = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, choices);
             ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
@@ -238,29 +295,37 @@ public class MainActivity extends Activity {
                 public void onNothingSelected(AdapterView<?> parent) {
                 }
             });
-            r.addView(s);
+            cell.addView(s);
             spinners.put(b, s);
-            c.addView(r);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            clp.setMargins(0, dp(4), i % 2 == 0 ? dp(8) : 0, dp(4));
+            gridRow.addView(cell, clp);
         }
-        LinearLayout mapRow = row();
-        mapRow.addView(button("Use suggested", v -> applySuggested()));
-        mapRow.addView(button("Clear all", v -> clearMapping()));
-        c.addView(mapRow);
-        mapSummary = para("");
-        c.addView(mapSummary);
+        LinearLayout mapRow = Ui.row(this);
+        Ui.addGapped(mapRow, Ui.button(this, "Use suggested", false, v -> applySuggested()));
+        Ui.addGapped(mapRow, Ui.button(this, "Clear all", false, v -> clearMapping()));
+        mapCard.addView(mapRow);
+        mapSummary = Ui.text(this, "", 13, Ui.SUB, false);
+        mapSummary.setPadding(0, dp(8), 0, 0);
+        mapCard.addView(mapSummary);
         updateMapSummary();
+        addCard(c, mapCard);
 
-        // 2. Submit
-        c.addView(heading("2 - How to submit"));
-        autoCheck = new CheckBox(this);
-        autoCheck.setText("Submit automatically after this many digits:");
-        autoCheck.setChecked(prefs.getBoolean("autoOn", false));
+        // ---- Submit
+        LinearLayout subCard = Ui.card(this, "Submitting",
+                "Off: press Start after your sequence; mistakes cost nothing until then. "
+                        + "On: submits as soon as that many digits are pressed (stores your PIN length, "
+                        + "and a mis-press counts as a wrong attempt).");
+        autoCheck = Ui.check(this, "Submit automatically after", prefs.getBoolean("autoOn", false));
         autoCheck.setOnCheckedChangeListener((v, on) -> prefs.edit().putBoolean("autoOn", on).apply());
         autoLenEdit = new EditText(this);
         autoLenEdit.setInputType(InputType.TYPE_CLASS_NUMBER);
         autoLenEdit.setFilters(new InputFilter[]{new InputFilter.LengthFilter(2)});
         autoLenEdit.setText(String.valueOf(prefs.getInt("autoLen", 6)));
-        autoLenEdit.setEms(3);
+        autoLenEdit.setEms(2);
+        autoLenEdit.setTextColor(Ui.TEXT);
+        autoLenEdit.setGravity(Gravity.CENTER);
+        autoLenEdit.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
         autoLenEdit.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int a, int b, int d) {
@@ -276,160 +341,133 @@ public class MainActivity extends Activity {
                 if (n >= 4 && n <= 16) prefs.edit().putInt("autoLen", n).apply();
             }
         });
-        LinearLayout autoRow = row();
+        LinearLayout autoRow = Ui.row(this);
         autoRow.addView(autoCheck);
         autoRow.addView(autoLenEdit);
-        c.addView(autoRow);
-        c.addView(para("Off: press Start after your sequence. Mistakes cost nothing until you press Start.\n"
-                + "On: the PIN is submitted as soon as you've pressed that many digit buttons, so it must "
-                + "match your PIN length (4-16). This saves your PIN's length on the device, and a "
-                + "mis-press counts as a wrong attempt. Start still works to submit early."));
+        autoRow.addView(Ui.text(this, " digits", 14, Ui.TEXT, false));
+        subCard.addView(autoRow);
+        addCard(c, subCard);
 
-        // 3. Test
-        c.addView(heading("3 - Test your sequence (nothing is unlocked)"));
-        c.addView(para("Press your sequence, then Start. This shows the PIN it types. Set exactly "
-                + "that as your screen-lock PIN in Settings > Security > Screen lock (6+ digits is "
-                + "best). Select starts over."));
-        seqBtn = button("Start sequence test", v -> toggleSeqTest());
-        c.addView(seqBtn);
-        seqView = para("");
+        // ---- Test
+        LinearLayout testCard = Ui.card(this, "Test your sequence",
+                "Shows the PIN your sequence types; nothing is unlocked. Set exactly that PIN in "
+                        + "Settings \u203A Security \u203A Screen lock (6+ digits is best).");
+        seqBtn = Ui.button(this, "Start sequence test", false, v -> toggleSeqTest());
+        LinearLayout tRow = Ui.row(this);
+        Ui.addGapped(tRow, seqBtn);
+        testCard.addView(tRow);
+        seqView = Ui.text(this, "", 15, Ui.TEXT, false);
         seqView.setTypeface(Typeface.MONOSPACE);
-        seqView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        c.addView(seqView);
+        seqView.setBackground(Ui.rect(this, Ui.INSET, 0, 0, 10));
+        seqView.setPadding(dp(14), dp(12), dp(14), dp(12));
+        LinearLayout.LayoutParams svlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        svlp.topMargin = dp(12);
+        testCard.addView(seqView, svlp);
+        renderSeq(null);
+        addCard(c, testCard);
 
-        // 4. Helper
-        c.addView(heading("4 - Unlock helper (needs Shizuku)"));
-        c.addView(para("The helper runs in the background and only acts while the lock screen is showing.\n\n"
-                + "To unlock: wake the device (power or lid), press your sequence, then Start. "
-                + "Don't press Start first. Select starts over. Start on its own opens the PIN pad "
-                + "so you can use the touchscreen.\n\n"
-                + "Dry run: the helper only writes what it sees to the log and types nothing."));
-        LinearLayout h1 = row();
-        h1.addView(helperButton("Dry run", v -> startHelper(true)));
-        h1.addView(helperButton("Start helper", v -> startHelper(false)));
-        c.addView(h1);
-        LinearLayout h2 = row();
-        h2.addView(helperButton("Stop helper", v -> stopHelper()));
-        h2.addView(helperButton("Helper status", v -> helperStatus()));
-        c.addView(h2);
-        CheckBox grabCheck = new CheckBox(this);
-        grabCheck.setText("Hide the controller from the lock screen (no animations, B can't close the PIN pad)");
-        grabCheck.setChecked(prefs.getBoolean("grab", true));
-        grabCheck.setOnCheckedChangeListener((v, on) -> {
-            prefs.edit().putBoolean("grab", on).apply();
-            toast("Tap Start helper again to apply.");
+        // ---- Diagnostics (collapsed)
+        LinearLayout diagCard = Ui.card(this, null, null);
+        LinearLayout dHead = Ui.row(this);
+        dHead.addView(Ui.text(this, "Diagnostics", 18, Ui.TEXT, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        diagBody = new LinearLayout(this);
+        diagBody.setOrientation(LinearLayout.VERTICAL);
+        diagBody.setVisibility(View.GONE);
+        Button dToggle = Ui.button(this, "Show", false, null);
+        dToggle.setOnClickListener(v -> {
+            boolean show = diagBody.getVisibility() != View.VISIBLE;
+            diagBody.setVisibility(show ? View.VISIBLE : View.GONE);
+            dToggle.setText(show ? "Hide" : "Show");
         });
-        c.addView(grabCheck);
-        CheckBox autoStartCheck = new CheckBox(this);
-        autoStartCheck.setText("Start the helper automatically after a restart");
-        autoStartCheck.setChecked(prefs.getBoolean("autoStart", false));
-        autoStartCheck.setOnCheckedChangeListener((v, on) -> prefs.edit().putBoolean("autoStart", on).apply());
-        c.addView(autoStartCheck);
-        c.addView(para("The helper keeps running when you close or swipe away this app. With automatic "
-                + "start on, it comes back by itself after a restart as soon as Shizuku is running "
-                + "(only if you last tapped Start helper, not Stop). The first unlock after a "
-                + "restart is always by touch."));
+        dHead.addView(dToggle);
+        diagCard.addView(dHead);
+        TextView dText = Ui.text(this, "Button test shows what Android reports for each control ("
+                + CAPTURE_SECONDS + " s). The raw diagnostic reads the controller directly and checks the "
+                + "lock screen (about 40 s: press every control once, then lock the device).", 13.5f, Ui.SUB, false);
+        dText.setPadding(0, dp(10), 0, dp(4));
+        diagBody.addView(dText);
+        LinearLayout d1 = Ui.row(this);
+        captureBtn = Ui.button(this, "Start button test", false, v -> toggleCapture());
+        diagBtn = Ui.button(this, "Run raw diagnostic", false, v -> runDiagnostic());
+        Ui.addGapped(d1, captureBtn);
+        Ui.addGapped(d1, diagBtn);
+        diagBody.addView(d1);
+        LinearLayout d2 = Ui.row(this);
+        Ui.addGapped(d2, Ui.button(this, "Save root script", false, v -> exportScript()));
+        Ui.addGapped(d2, Ui.button(this, "Open a results file", false, v -> openResultsFile()));
+        diagBody.addView(d2);
+        diagCard.addView(diagBody);
+        addCard(c, diagCard);
 
-        // Log
-        c.addView(heading("Log"));
-        LinearLayout logRow = row();
-        logRow.addView(button("Save log", v -> saveLog()));
-        logRow.addView(button("Copy", v -> copyLog()));
-        logRow.addView(button("Clear", v -> clearLog()));
-        c.addView(logRow);
-
-        // Diagnostics (v0.1 tools)
-        c.addView(heading("Diagnostics"));
-        c.addView(para("Button test: shows what Android reports for every control ("
-                + CAPTURE_SECONDS + " s). Raw diagnostic: reads the controller directly and checks the "
-                + "lock screen (about 40 s: press every control once, then lock the device)."));
-        captureBtn = button("Start button test", v -> toggleCapture());
-        c.addView(captureBtn);
-        diagBtn = button("Run raw diagnostic", v -> runDiagnostic());
-        c.addView(diagBtn);
-        LinearLayout rootRow = row();
-        rootRow.addView(button("Save root script", v -> exportScript()));
-        rootRow.addView(button("Open a results file", v -> openResultsFile()));
-        c.addView(rootRow);
-
-        // Right / bottom: log
+        // ---- Log panel
+        LinearLayout logPanel = new LinearLayout(this);
+        logPanel.setOrientation(LinearLayout.VERTICAL);
+        logPanel.setPadding(dp(8), dp(18), dp(20), dp(18));
+        LinearLayout lHead = Ui.row(this);
+        lHead.addView(Ui.text(this, "Activity", 18, Ui.TEXT, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Ui.addGapped(lHead, Ui.button(this, "Save", false, v -> saveLog()));
+        Ui.addGapped(lHead, Ui.button(this, "Copy", false, v -> copyLog()));
+        Ui.addGapped(lHead, Ui.button(this, "Clear", false, v -> clearLog()));
+        logPanel.addView(lHead);
         logScroll = new ScrollView(this);
-        logScroll.setBackgroundColor(0xFF111111);
+        logScroll.setBackground(Ui.rect(this, Ui.INSET, Ui.STROKE, 1, 16));
         logView = new TextView(this);
         logView.setTypeface(Typeface.MONOSPACE);
-        logView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        logView.setTextColor(0xFFDDDDDD);
-        logView.setPadding(dp(10), dp(10), dp(10), dp(10));
+        logView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        logView.setTextColor(0xFFC9D1D9);
+        logView.setLineSpacing(0, 1.1f);
+        logView.setPadding(dp(14), dp(12), dp(14), dp(12));
         logScroll.addView(logView);
+        LinearLayout.LayoutParams lslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        lslp.topMargin = dp(10);
+        logPanel.addView(logScroll, lslp);
 
-        split.addView(controlsScroll, new LinearLayout.LayoutParams(0, 0, 1f));
-        split.addView(logScroll, new LinearLayout.LayoutParams(0, 0, 1f));
+        // Android 15+ draws apps edge to edge; keep content clear of the status and navigation bars.
+        split.setOnApplyWindowInsetsListener((v, insets) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets b = insets.getInsets(
+                        android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
+                v.setPadding(b.left, b.top, b.right, b.bottom);
+            } else {
+                v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                        insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            }
+            return insets;
+        });
+
+        split.addView(controlsScroll, new LinearLayout.LayoutParams(0, 0, 3f));
+        split.addView(logPanel, new LinearLayout.LayoutParams(0, 0, 2f));
         applyOrientation(getResources().getConfiguration());
         return split;
+    }
+
+    private void addCard(LinearLayout parent, View card) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(14);
+        parent.addView(card, lp);
     }
 
     private void applyOrientation(Configuration cfg) {
         boolean horizontal = cfg.orientation == Configuration.ORIENTATION_LANDSCAPE;
         split.setOrientation(horizontal ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        float[] weights = horizontal ? new float[]{3f, 2f} : new float[]{3f, 1.4f};
         for (int i = 0; i < split.getChildCount(); i++) {
             View v = split.getChildAt(i);
             LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) v.getLayoutParams();
             lp.width = horizontal ? 0 : ViewGroup.LayoutParams.MATCH_PARENT;
             lp.height = horizontal ? ViewGroup.LayoutParams.MATCH_PARENT : 0;
-            lp.weight = 1f;
+            lp.weight = weights[Math.min(i, 1)];
             v.setLayoutParams(lp);
         }
     }
 
-    private TextView title(String s) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        return t;
-    }
-
-    private TextView heading(String s) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setPadding(0, dp(18), 0, dp(4));
-        return t;
-    }
-
-    private TextView para(String s) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        t.setPadding(0, dp(2), 0, dp(6));
-        return t;
-    }
-
-    private LinearLayout row() {
-        LinearLayout r = new LinearLayout(this);
-        r.setOrientation(LinearLayout.HORIZONTAL);
-        r.setGravity(Gravity.CENTER_VERTICAL);
-        return r;
-    }
-
-    private Button button(String text, View.OnClickListener l) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setAllCaps(false);
-        b.setOnClickListener(l);
-        return b;
-    }
-
-    private Button helperButton(String text, View.OnClickListener l) {
-        Button b = button(text, l);
-        helperButtons.add(b);
-        return b;
-    }
-
     private int dp(int v) {
-        return Math.round(TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+        return Ui.dp(this, v);
     }
 
     private void showBanner(String text) {
@@ -443,11 +481,11 @@ public class MainActivity extends Activity {
 
     private void countdown(String head, String body, int seconds, Runnable done) {
         if (timer != null) timer.cancel();
-        showBanner(head + " - " + seconds + " s\n" + body);
+        showBanner(head + " \u2022 " + seconds + " s\n" + body);
         timer = new CountDownTimer(seconds * 1000L, 250) {
             @Override
             public void onTick(long ms) {
-                showBanner(head + " - " + ((ms + 999) / 1000) + " s\n" + body);
+                showBanner(head + " \u2022 " + ((ms + 999) / 1000) + " s\n" + body);
             }
 
             @Override
@@ -470,40 +508,60 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------------ status / Shizuku
 
     private void refreshStatus() {
-        StringBuilder s = new StringBuilder();
-        s.append("Device:  ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n');
-        s.append("Android: ").append(Build.VERSION.RELEASE)
-                .append(" (SDK ").append(Build.VERSION.SDK_INT).append(")\n");
-        s.append("Shizuku: ").append(shizukuState()).append('\n');
-        s.append("Controller: ").append(controllerSummary());
-        statusView.setText(s.toString());
-
+        boolean running = ShizukuShell.isRunning();
         boolean ready = ShizukuShell.hasPermission();
-        grantBtn.setEnabled(ShizukuShell.isRunning() && !ready);
+        if (!running) Ui.setChip(shizukuChip, "Shizuku off", Ui.BAD);
+        else if (!ready) Ui.setChip(shizukuChip, "Shizuku: allow access", Ui.WARN);
+        else Ui.setChip(shizukuChip, "Shizuku ready", Ui.OK);
+        String pad = controllerSummary();
+        Ui.setChip(padChip, pad, pad.startsWith("No") ? Ui.WARN : Ui.ACCENT);
+        setHelperChip();
+
+        grantBtn.setVisibility(running && !ready ? View.VISIBLE : View.GONE);
         diagBtn.setEnabled(diagProcess != null || ready);
         for (Button b : helperButtons) b.setEnabled(ready && !helperBusy);
     }
 
-    private String shizukuState() {
-        if (!ShizukuShell.isRunning()) return "not running (start it in the Shizuku app)";
-        try {
-            if (Shizuku.isPreV11()) return "too old - update Shizuku";
-        } catch (Throwable ignored) {
-        }
-        if (!ShizukuShell.hasPermission()) return "running - tap Grant Shizuku access";
-        int uid = ShizukuShell.uid();
-        String who = uid == 0 ? "root" : uid == 2000 ? "shell/ADB" : ("uid " + uid);
-        return "ready (" + who + ")";
+    private void setHelperChip() {
+        if (helperRunning == null) Ui.setChip(helperChip, "Helper: unknown", Ui.SUB);
+        else if (helperRunning && dryRunActive) Ui.setChip(helperChip, "Helper: dry run", Ui.WARN);
+        else if (helperRunning) Ui.setChip(helperChip, "Helper running", Ui.OK);
+        else Ui.setChip(helperChip, "Helper stopped", Ui.SUB);
+        helperMainBtn.setText(Boolean.TRUE.equals(helperRunning) ? "Stop helper" : "Start helper");
+    }
+
+    private void updateHelperState(String statusOutput) {
+        boolean r = statusOutput != null && statusOutput.contains("Helper: RUNNING");
+        ui.post(() -> {
+            helperRunning = r;
+            if (!r) dryRunActive = false;
+            setHelperChip();
+        });
+    }
+
+    private void checkHelperQuietly() {
+        if (!ShizukuShell.hasPermission() || helperBusy) return;
+        new Thread(() -> {
+            try {
+                boolean r = HelperLauncher.isRunning();
+                ui.post(() -> {
+                    helperRunning = r;
+                    if (!r) dryRunActive = false;
+                    setHelperChip();
+                });
+            } catch (Throwable ignored) {
+            }
+        }, "padpin-check").start();
     }
 
     private String controllerSummary() {
         for (int id : InputDevice.getDeviceIds()) {
             InputDevice d = InputDevice.getDevice(id);
             if (d != null && !d.isVirtual() && isPadSource(d.getSources())) {
-                return d.getName() + " (" + (Buttons.isXbox(d.getName()) ? "Xbox" : "Retro") + " layout)";
+                return (Buttons.isXbox(d.getName()) ? "Xbox" : "Retro") + " layout";
             }
         }
-        return "none found";
+        return "No controller";
     }
 
     private void requestShizuku() {
@@ -655,9 +713,12 @@ public class MainActivity extends Activity {
         final Context app = getApplicationContext();
         new Thread(() -> {
             try {
-                log(HelperLauncher.start(app, dry));
+                String out = HelperLauncher.start(app, dry);
+                log(out);
+                updateHelperState(out);
                 ui.post(() -> {
                     dryRunActive = dry;
+                    setHelperChip();
                     if (dry) {
                         log("Dry run: press buttons, then tap Helper status to see them. Tap Stop helper "
                                 + "when done. The dry-run log shows your sequence; tap Clear afterwards.");
@@ -680,7 +741,9 @@ public class MainActivity extends Activity {
         final Context app = getApplicationContext();
         new Thread(() -> {
             try {
-                log(HelperLauncher.stop(app));
+                String out = HelperLauncher.stop(app);
+                log(out);
+                updateHelperState(out);
             } catch (Throwable t) {
                 log("Couldn't stop the helper: " + t);
             } finally {
@@ -698,7 +761,9 @@ public class MainActivity extends Activity {
             try {
                 log("");
                 log("=== Helper status " + now());
-                log(HelperLauncher.status());
+                String out = HelperLauncher.status();
+                log(out);
+                updateHelperState(out);
             } catch (Throwable t) {
                 log("Couldn't read helper status: " + t);
             } finally {
