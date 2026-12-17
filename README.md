@@ -9,6 +9,9 @@ Built and tested on the **Retroid Pocket Duo** (Android 16, firmware 1.0.0.157).
 
 Current version: **0.6.1 (beta)**
 
+> **AI disclosure:** PadPIN's code, documentation and icon were written with Claude, an AI
+> assistant made by Anthropic. See [AI disclosure](#ai-disclosure) for details.
+
 ## Install
 
 1. Install and start [Shizuku](https://shizuku.rikka.app/).
@@ -194,6 +197,21 @@ releases can't update existing installs. Never commit the key or put the passwor
 
 If a tag was created on the wrong commit, delete the release and the tag (**Releases › the
 release › Delete**, then **Tags › the tag › Delete**) and create it again.
+
+## AI disclosure
+
+This project was built in a conversation between the maintainer and **Claude**, an AI assistant
+made by Anthropic.
+
+- **Written by AI:** the Android app, the background helper, the native controller tool
+  (`native/padgrab.c`), the diagnostic script, the GitHub workflows, this README and the app icon.
+- **Done by the maintainer:** setting the goals and requirements, running every diagnostic and
+  test on a real Retroid Pocket Duo, reporting results back, and deciding what was released.
+- **Testing:** the code was checked for syntax before each build, but it was compiled only by
+  GitHub Actions and tested on a single device. There are no automated tests.
+- **Review:** the code has not been audited by an independent human security expert. Treat it
+  like any beta software that handles your unlock PIN: read the code if you can, and report
+  problems through GitHub Issues.
 
 ## License
 
