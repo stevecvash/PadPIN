@@ -96,7 +96,8 @@ jobs:
         with:
           name: PadPIN ${{ github.ref_name }}
           body_path: notes.md
-          prerelease: ${{ startsWith(github.ref_name, 'v0.') }}
+          # Normal releases (visible to Obtainium by default); tags like v1.2.0-rc1 are pre-releases.
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
           files: |
             PadPIN-${{ github.ref_name }}.apk
