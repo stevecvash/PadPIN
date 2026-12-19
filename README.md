@@ -10,6 +10,8 @@ the **Retroid Pocket Duo** (Android 16); see [Device support](#device-support). 
 
 Current version: **0.7.0 (beta)**
 
+**[Add to Obtainium](http://apps.obtainium.imranr.dev/redirect.html?r=obtainium://add/https://github.com/stevecvash/PadPIN)** · [Download the latest APK](../../releases/latest)
+
 > **AI disclosure:** PadPIN's code, documentation and icon were written with Claude, an AI
 > assistant made by Anthropic. See [AI disclosure](#ai-disclosure) for details.
 
