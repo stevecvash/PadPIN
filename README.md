@@ -10,7 +10,7 @@ the **Retroid Pocket Duo** (Android 16); see [Device support](#device-support). 
 
 Current version: **0.7.0 (beta)**
 
-**[Add to Obtainium](http://apps.obtainium.imranr.dev/redirect.html?r=obtainium://add/https://github.com/stevecvash/PadPIN)** · [Download the latest APK](../../releases/latest)
+**[Add to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fapp%2F%257B%2522id%2522%253A%2522io.github.padpin%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fgithub.com%252Fstevecvash%252FPadPIN%2522%252C%2522author%2522%253A%2522stevecvash%2522%252C%2522name%2522%253A%2522PadPIN%2522%257D)** · [Download the latest APK](../../releases/latest)
 
 > **AI disclosure:** PadPIN's code, documentation and icon were written with Claude, an AI
 > assistant made by Anthropic. See [AI disclosure](#ai-disclosure) for details.
@@ -20,7 +20,7 @@ Current version: **0.7.0 (beta)**
 1. Install and start [Shizuku](https://shizuku.rikka.app/).
 2. Install PadPIN, either way:
    - **With [Obtainium](https://github.com/ImranR98/Obtainium)** (gets updates automatically):
-     [Add to Obtainium](http://apps.obtainium.imranr.dev/redirect.html?r=obtainium://add/https://github.com/stevecvash/PadPIN),
+     [Add to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fapp%2F%257B%2522id%2522%253A%2522io.github.padpin%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fgithub.com%252Fstevecvash%252FPadPIN%2522%252C%2522author%2522%253A%2522stevecvash%2522%252C%2522name%2522%253A%2522PadPIN%2522%257D),
      or add `https://github.com/stevecvash/PadPIN` as an app source by hand.
    - **By hand:** download the latest `PadPIN-v….apk` from [Releases](../../releases) and open it
      on your device.
