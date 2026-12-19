@@ -94,6 +94,7 @@ public class MainActivity extends Activity {
     private Button helperMainBtn;
     private LinearLayout diagBody;
     private Boolean helperRunning = null;
+    private boolean helperOutdated = false;
     private TextView bannerView;
     private TextView logView;
     private ScrollView logScroll;
@@ -598,6 +599,7 @@ public class MainActivity extends Activity {
     private void setHelperChip() {
         if (helperRunning == null) Ui.setChip(helperChip, "Helper: unknown", Ui.SUB);
         else if (helperRunning && dryRunActive) Ui.setChip(helperChip, "Helper: dry run", Ui.WARN);
+        else if (helperRunning && helperOutdated) Ui.setChip(helperChip, "Helper outdated: restart it", Ui.WARN);
         else if (helperRunning) Ui.setChip(helperChip, "Helper running", Ui.OK);
         else Ui.setChip(helperChip, "Helper stopped", Ui.SUB);
         helperMainBtn.setText(Boolean.TRUE.equals(helperRunning) ? "Stop helper" : "Start helper");
@@ -607,6 +609,7 @@ public class MainActivity extends Activity {
         boolean r = statusOutput != null && statusOutput.contains("Helper: RUNNING");
         ui.post(() -> {
             helperRunning = r;
+            if (!r) helperOutdated = false;
             if (!r) dryRunActive = false;
             setHelperChip();
         });
@@ -614,13 +617,19 @@ public class MainActivity extends Activity {
 
     private void checkHelperQuietly() {
         if (!ShizukuShell.hasPermission() || helperBusy) return;
+        final String mine = HelperLauncher.appVersion(this);
         new Thread(() -> {
             try {
-                boolean r = HelperLauncher.isRunning();
+                String running = HelperLauncher.runningVersion();
                 ui.post(() -> {
-                    helperRunning = r;
-                    if (!r) dryRunActive = false;
+                    helperRunning = running != null;
+                    if (running == null) dryRunActive = false;
+                    helperOutdated = running != null && !running.equals(mine);
                     setHelperChip();
+                    if (helperOutdated) {
+                        log("The running helper is from an older version of PadPIN. Tap Stop helper, "
+                                + "then Start helper, to use this version.");
+                    }
                 });
             } catch (Throwable ignored) {
             }
@@ -795,6 +804,7 @@ public class MainActivity extends Activity {
                 updateHelperState(out);
                 ui.post(() -> {
                     dryRunActive = dry;
+                    helperOutdated = false; // just started from this version
                     setHelperChip();
                     if (dry) {
                         log("Dry run: press buttons, then tap Helper status to see them. Tap Stop helper "

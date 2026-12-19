@@ -71,6 +71,22 @@ final class HelperLauncher {
         return Math.max(10, Math.min(100, p.getInt("hapticPct", 70)));
     }
 
+    static String appVersion(Context c) {
+        try {
+            return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** Version of the running helper ("" if unknown, e.g. a helper from before v0.7.1), or null if not running. */
+    static String runningVersion() throws Exception {
+        String out = ShizukuShell.run("if " + ALIVE + "; then echo \"RUNNING:$(cat " + D
+                + "/version 2>/dev/null)\"; fi", null, 10).trim();
+        int i = out.indexOf("RUNNING:");
+        return i < 0 ? null : out.substring(i + "RUNNING:".length()).trim();
+    }
+
     static boolean isRunning() throws Exception {
         return ShizukuShell.run("if " + ALIVE + "; then echo YES; fi", null, 10).contains("YES");
     }
@@ -79,7 +95,7 @@ final class HelperLauncher {
     static String start(Context c, boolean dry) throws Exception {
         StringBuilder out = new StringBuilder();
         SharedPreferences p = prefs(c);
-        String config = buildConfig(p, dry);
+        String config = buildConfig(p, dry) + "version=" + appVersion(c) + "\n";
 
         // umask 077 + chmod: only the shell user (the helper itself) can read these files.
         ShizukuShell.run("umask 077; mkdir -p " + D + " && chmod 700 " + D + " && rm -f " + D + "/stop && cat > " + D

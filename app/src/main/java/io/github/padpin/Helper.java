@@ -45,6 +45,7 @@ public final class Helper {
     private static boolean dry;
     private static long timeoutMs;
     private static boolean grabEnabled;
+    private static String version = "";
     private static boolean haptics;
     private static boolean live = true;      // type each press immediately
     private static boolean autoOpen = true;  // open the PIN pad as soon as the device wakes
@@ -87,7 +88,9 @@ public final class Helper {
         try {
             writeFile("pid", String.valueOf(android.os.Process.myPid()));
             loadConfig();
-            log("helper started - " + (dry ? "DRY RUN (nothing is typed)" : "live")
+            writeFile("version", version);
+            log("helper started (PadPIN " + (version.isEmpty() ? "?" : version) + ") - "
+                    + (dry ? "DRY RUN (nothing is typed)" : "live")
                     + ", auto-submit " + (autoLen > 0 ? "after " + autoLen + " digits" : "off")
                     + ", " + map.size() + " buttons mapped"
                     + ", hide controller on lock screen " + (grabEnabled ? "on" : "off")
@@ -129,6 +132,7 @@ public final class Helper {
         dry = "true".equals(p.getProperty("dry"));
         timeoutMs = parseInt(p.getProperty("timeoutSec"), 10) * 1000L;
         grabEnabled = !"false".equals(p.getProperty("grab"));
+        version = p.getProperty("version", "");
         haptics = !"false".equals(p.getProperty("haptics"));
         live = !"collect".equals(p.getProperty("typing"));
         autoOpen = !"false".equals(p.getProperty("autoOpen"));
