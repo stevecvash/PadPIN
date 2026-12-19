@@ -17,6 +17,9 @@ final class KeyInjector {
 
     private KeyInjector() {}
 
+    /** The display that shows the lock screen. Keys always go here, whichever screen has focus. */
+    static final int MAIN_DISPLAY = 0;
+
     interface Fallback {
         void run(int[] keyCodes);
     }
@@ -25,6 +28,12 @@ final class KeyInjector {
     private static Method inject;
     private static boolean tried;
     private static boolean fast;
+    private static Method setDisplayId;   // hidden InputEvent.setDisplayId(int), may be unavailable
+
+    /** Whether keys can be aimed at the main display (needed on multi-screen devices). */
+    static synchronized boolean canTargetDisplay() {
+        return setDisplayId != null;
+    }
 
     /** Returns null if the fast path works, otherwise why it doesn't. */
     static synchronized String init() {
@@ -45,6 +54,11 @@ final class KeyInjector {
             m.setAccessible(true);
             manager = im;
             inject = m;
+            try {
+                setDisplayId = InputEvent.class.getMethod("setDisplayId", int.class);
+            } catch (Throwable ignored) {
+                setDisplayId = null;
+            }
             fast = true;
             return null;
         } catch (Throwable t) {
@@ -55,7 +69,9 @@ final class KeyInjector {
 
     /** Presses each key (down + up) in order. */
     static void press(Fallback fallback, int... keyCodes) {
-        if (init() == null) {
+        // Only use the fast path if keys can be aimed at the main display; otherwise they could
+        // reach whatever another screen is showing. The input command can always aim them.
+        if (init() == null && canTargetDisplay()) {
             try {
                 for (int code : keyCodes) {
                     long now = SystemClock.uptimeMillis();
@@ -75,6 +91,7 @@ final class KeyInjector {
     }
 
     private static void send(KeyEvent e) throws Exception {
+        if (setDisplayId != null) setDisplayId.invoke(e, MAIN_DISPLAY);
         Object ok = inject.invoke(manager, e, 0); // 0 = asynchronous; order is preserved
         if (ok instanceof Boolean && !((Boolean) ok)) throw new IllegalStateException("injection refused");
     }

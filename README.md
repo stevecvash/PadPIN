@@ -114,6 +114,8 @@ are picked up when they connect.
   them back, so the printed letters work in both layouts. Real Xbox controllers aren't affected.
 - **Analog-only triggers** (such as Xbox controllers over Bluetooth) count as pressed past halfway.
 - **Waking** is detected from any power button, wake gesture or lid sensor.
+- **Multi-screen devices** (such as the Retroid Pocket Duo): the PIN is always typed on the main
+  screen, where Android shows the lock screen, even if you last used the other screen.
 
 | Device | Status |
 |---|---|

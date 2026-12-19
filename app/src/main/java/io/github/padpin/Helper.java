@@ -95,7 +95,9 @@ public final class Helper {
                     + ", PIN pad on wake " + (autoOpen ? "on" : "off")
                     + ", vibration " + (haptics ? "on (strength " + hapticPct + "%)" : "off"));
             String why = KeyInjector.init();
-            log(why == null ? "fast typing ready" : "fast typing unavailable (" + why + ") - using the input command");
+            log(why == null
+                    ? "fast typing ready" + (KeyInjector.canTargetDisplay() ? ", typing goes to the main screen" : "")
+                    : "fast typing unavailable (" + why + ") - using the input command");
             startStopWatcher();
             startLockMonitor();
             startWakeWatchers();
@@ -645,13 +647,21 @@ public final class Helper {
         String out = exec("/system/bin/dumpsys", "window");
         boolean showing = out.contains("isKeyguardShowing=true") || out.contains("mShowingLockscreen=true");
         boolean occluded = out.contains("mKeyguardOccluded=true");
+        // Android's lock screen lives on the main display (0). On multi-screen devices another
+        // screen can hold focus, so look at what's in front on the main display only.
         List<String> focus = new ArrayList<>();
-        int i = 0;
-        while ((i = out.indexOf("mCurrentFocus=", i)) >= 0) {
-            int end = out.indexOf('\n', i);
-            String f = out.substring(i + "mCurrentFocus=".length(), end < 0 ? out.length() : end).trim();
-            if (!f.isEmpty() && !"null".equals(f) && !focus.contains(f)) focus.add(f);
-            i = end < 0 ? out.length() : end;
+        String onMain = focusOnDisplay(exec("/system/bin/dumpsys", "window", "displays"), KeyInjector.MAIN_DISPLAY);
+        if (onMain != null) {
+            if (!onMain.isEmpty() && !"null".equals(onMain)) focus.add(onMain);
+        } else {
+            // Per-display info not found: fall back to every focused window (strictest).
+            int i = 0;
+            while ((i = out.indexOf("mCurrentFocus=", i)) >= 0) {
+                int end = out.indexOf('\n', i);
+                String f = out.substring(i + "mCurrentFocus=".length(), end < 0 ? out.length() : end).trim();
+                if (!f.isEmpty() && !"null".equals(f) && !focus.contains(f)) focus.add(f);
+                i = end < 0 ? out.length() : end;
+            }
         }
         boolean allSystemUi = !focus.isEmpty();
         for (String f : focus) {
@@ -661,9 +671,33 @@ public final class Helper {
             }
         }
         frontOk = showing && !occluded && allSystemUi;
-        frontFocus = occluded ? "covered by an app" : focus.isEmpty() ? "no focused window" : String.join(", ", focus);
+        frontFocus = occluded ? "covered by an app"
+                : (focus.isEmpty() ? "no focused window" : String.join(", ", focus))
+                + (onMain != null ? " on the main screen" : "");
         frontCheckedAt = now;
         return frontOk;
+    }
+
+    /** The focused window on one display, from `dumpsys window displays`, or null if not listed. */
+    private static String focusOnDisplay(String dump, int displayId) {
+        int current = -1;
+        for (String line : dump.split("\n")) {
+            int d = line.indexOf("Display: mDisplayId=");
+            if (d >= 0) {
+                int start = d + "Display: mDisplayId=".length();
+                int end = start;
+                while (end < line.length() && Character.isDigit(line.charAt(end))) end++;
+                try {
+                    current = Integer.parseInt(line.substring(start, end));
+                } catch (NumberFormatException e) {
+                    current = -1;
+                }
+                continue;
+            }
+            int f = line.indexOf("mCurrentFocus=");
+            if (f >= 0 && current == displayId) return line.substring(f + "mCurrentFocus=".length()).trim();
+        }
+        return null;
     }
 
     private static void keys(int... codes) {
@@ -683,6 +717,8 @@ public final class Helper {
         KeyInjector.press(fallbackCodes -> {
             List<String> cmd = new ArrayList<>();
             cmd.add("/system/bin/input");
+            cmd.add("-d");
+            cmd.add(String.valueOf(KeyInjector.MAIN_DISPLAY));
             cmd.add("keyevent");
             for (int c : fallbackCodes) cmd.add(String.valueOf(c));
             exec(cmd.toArray(new String[0]));
