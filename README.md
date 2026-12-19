@@ -8,7 +8,7 @@ Works with built-in controls (gaming handhelds) and with USB or Bluetooth contro
 the **Retroid Pocket Duo** (Android 16); see [Device support](#device-support). Requires
 [Shizuku](https://shizuku.rikka.app/). No root needed.
 
-Current version: **0.7.0 (beta)**
+Current version: **0.7.1 (beta)**
 
 **[Add to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fapp%2F%257B%2522id%2522%253A%2522io.github.padpin%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fgithub.com%252Fstevecvash%252FPadPIN%2522%252C%2522author%2522%253A%2522stevecvash%2522%252C%2522name%2522%253A%2522PadPIN%2522%257D)** · [Download the latest APK](../../releases/latest)
 
@@ -127,6 +127,7 @@ are picked up when they connect.
 | Device | Status |
 |---|---|
 | Retroid Pocket Duo (Android 16), built-in controls | Tested |
+| Retroid Pocket 5, built-in controls | Tested |
 | Other devices and controllers | Should work; please report results in an issue |
 
 If it doesn't work on your device, start the helper, try an unlock, and include the helper log
@@ -163,7 +164,8 @@ each other or over official releases. Uninstall first when switching.
    a tap for each digit.
 
 After changing any setting, tap **Stop helper**, then **Start helper**. The helper only reads
-its settings when it starts.
+its settings when it starts. After updating PadPIN, the helper restarts itself so it runs the new
+version (the app shows **Helper outdated** if that wasn't possible).
 
 ## Troubleshooting
 
@@ -182,6 +184,7 @@ adb shell cat /data/local/tmp/padpin/helper.log
 | Log says `presses ignored: device is unlocked` | The lock screen wasn't detected. While locked, `adb shell "dumpsys window \| grep isKeyguardShowing"` should print `true`. |
 | No vibration, or too weak | Check that vibration is on in the app, raise **Buzz length**, then restart the helper. |
 | A setting change has no effect | The helper reads settings only when it starts. Tap **Stop helper**, then **Start helper**. |
+| Still behaves like an older version after updating | The helper runs its own copy of PadPIN. From v0.7.1 it restarts itself after an update (if Shizuku is running); otherwise the app shows **Helper outdated**. Tap **Stop helper**, then **Start helper**. |
 | Controller dead after unlocking | It should be released within about 1.5 s. Tap Stop helper to release it at once. |
 
 ## Publishing a release (maintainers)
