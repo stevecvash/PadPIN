@@ -68,8 +68,6 @@ public final class Helper {
     private static final int BUZZ_CLEAR = 2;
     private static final int BUZZ_SUBMIT = 3;
 
-    private static OutputStream grabCtl;   // stdin of the padgrab tool, null if not in use
-    private static boolean grabbed;
 
     private static final StringBuilder buf = new StringBuilder();
     private static long lastPressMs;
@@ -97,7 +95,9 @@ public final class Helper {
                     + ", PIN pad on wake " + (autoOpen ? "on" : "off")
                     + ", vibration " + (haptics ? "on (strength " + hapticPct + "%)" : "off"));
             String why = KeyInjector.init();
-            log(why == null ? "fast typing ready" : "fast typing unavailable (" + why + ") - using the input command");
+            log(why == null
+                    ? "fast typing ready" + (KeyInjector.canTargetDisplay() ? ", typing goes to the main screen" : "")
+                    : "fast typing unavailable (" + why + ") - using the input command");
             startStopWatcher();
             startLockMonitor();
             startWakeWatchers();
@@ -163,42 +163,147 @@ public final class Helper {
         return out;
     }
 
-    private static String findController() {
-        String fallback = null;
-        for (String ev : events()) {
-            String name = sys(ev, "name").toLowerCase(Locale.US);
-            if (name.contains("mouse") || name.contains("touch") || name.startsWith("fts")) continue;
-            if ("2022".equalsIgnoreCase(sys(ev, "id/vendor"))) return ev;
-            if (fallback == null && (name.contains("controller") || name.contains("gamepad"))) fallback = ev;
+    private static int hexId(String ev, String rel) {
+        try {
+            return Integer.parseInt(sys(ev, rel), 16);
+        } catch (NumberFormatException e) {
+            return 0;
         }
-        return fallback;
     }
 
+    /**
+     * Tests one bit of a capability bitmap from /sys (space-separated hex words, most
+     * significant first; words are 64-bit on 64-bit kernels).
+     */
+    private static boolean hasBit(String bitmap, int bit) {
+        if (bitmap == null || bitmap.isEmpty()) return false;
+        String[] words = bitmap.trim().split("\\s+");
+        int wordBits = System.getProperty("os.arch", "").contains("64") ? 64 : 32;
+        int idx = words.length - 1 - bit / wordBits;
+        if (idx < 0) return false;
+        try {
+            long w = Long.parseUnsignedLong(words[idx], 16);
+            return ((w >>> (bit % wordBits)) & 1L) != 0;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    /** A controller is any input device with gamepad face buttons (BTN_SOUTH or BTN_EAST). */
+    private static boolean isGamepad(String ev) {
+        String keys = sys(ev, "capabilities/key");
+        return hasBit(keys, 304) || hasBit(keys, 305);
+    }
+
+    /** One connected controller and its reader. */
+    private static final class Pad {
+        final String ev;
+        final String name;
+        final int vendor;
+        final int product;
+        final boolean swap;
+        final KeyLayout layout;
+        final boolean triggerKeys;                 // L2/R2 send key presses (so ignore their axes)
+        final Map<Integer, int[]> ranges = new HashMap<>(); // axis code -> {min, max}
+        OutputStream grabCtl;
+        boolean grabbed;
+
+        Pad(String ev) {
+            this.ev = ev;
+            name = sys(ev, "name");
+            vendor = hexId(ev, "id/vendor");
+            product = hexId(ev, "id/product");
+            swap = Buttons.retroidSwap(vendor, name);
+            layout = KeyLayout.forDevice(vendor, product, hexId(ev, "id/version"), name);
+            boolean tk = false;
+            for (String k : layout.keys.values()) {
+                if ("BUTTON_L2".equals(k) || "BUTTON_R2".equals(k)) tk = true;
+            }
+            triggerKeys = tk;
+            readRanges();
+        }
+
+        /** Axis ranges from getevent, so analog triggers can count as pressed past halfway. */
+        private void readRanges() {
+            String out = exec("/system/bin/getevent", "-p", "/dev/input/" + ev);
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("([0-9a-f]{4})\\s*:\\s*value -?\\d+, min (-?\\d+), max (-?\\d+)")
+                    .matcher(out);
+            while (m.find()) {
+                try {
+                    ranges.put(Integer.parseInt(m.group(1), 16),
+                            new int[]{Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3))});
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+
+        String describe() {
+            String layoutName = layout.file.isEmpty() ? "none" : new File(layout.file).getName();
+            return ev + " \"" + name + "\" [" + String.format(Locale.US, "%04x:%04x", vendor, product)
+                    + "] layout file: " + layoutName + (swap ? ", Retroid Xbox-layout fix on" : "");
+        }
+    }
+
+    private static final Map<String, Pad> pads = new java.util.concurrent.ConcurrentHashMap<>();
+    private static boolean grabbedAny;
+
+    /** Watches for controllers being connected or disconnected (built-in, USB or Bluetooth). */
     private static void controllerLoop() throws InterruptedException {
+        boolean announcedNone = false;
         while (true) {
-            String ev = findController();
-            if (ev == null) {
-                status("waiting for the controller");
-                Thread.sleep(2000);
-                continue;
+            for (String ev : events()) {
+                if (pads.containsKey(ev) || !isGamepad(ev)) continue;
+                Pad pad = new Pad(ev);
+                pads.put(ev, pad);
+                log("controller connected: " + pad.describe());
+                Thread t = new Thread(() -> {
+                    try {
+                        readController(pad);
+                    } catch (IOException e) {
+                        // device went away
+                    } finally {
+                        pads.remove(pad.ev);
+                        synchronized (Helper.class) {
+                            recomputeGrabbed();
+                        }
+                        log("controller disconnected: " + pad.ev + " \"" + pad.name + "\"");
+                        updateStatus();
+                    }
+                }, "padpin-pad-" + ev);
+                t.setDaemon(true);
+                t.start();
+                announcedNone = false;
+                updateStatus();
             }
-            String name = sys(ev, "name");
-            status("listening: " + ev + " \"" + name + "\" (" + (Buttons.isXbox(name) ? "Xbox" : "Retro")
-                    + " layout)" + (dry ? " - DRY RUN" : ""));
-            log("controller: /dev/input/" + ev + " \"" + name + "\"");
-            try {
-                readController(ev);
-            } catch (IOException e) {
-                log("controller went away (" + e.getMessage() + "), looking again");
+            if (pads.isEmpty() && !announcedNone) {
+                announcedNone = true;
+                updateStatus();
             }
-            Thread.sleep(500);
+            Thread.sleep(2000);
         }
     }
 
-    private static void readController(String ev) throws IOException {
+    private static void updateStatus() {
+        if (pads.isEmpty()) {
+            status("waiting for a controller" + (dry ? " - DRY RUN" : ""));
+            return;
+        }
+        StringBuilder sb = new StringBuilder("listening: ");
+        boolean first = true;
+        for (Pad p : pads.values()) {
+            if (!first) sb.append("; ");
+            first = false;
+            sb.append(p.name).append(p.swap ? " (Xbox layout)" : "");
+        }
+        if (dry) sb.append(" - DRY RUN");
+        status(sb.toString());
+    }
+
+    private static void readController(Pad pad) throws IOException {
         File tool = new File(dir, "padgrab");
         if (grabEnabled && tool.canExecute()) {
-            Process gp = new ProcessBuilder(tool.getPath(), "/dev/input/" + ev).start();
+            Process gp = new ProcessBuilder(tool.getPath(), "/dev/input/" + pad.ev).start();
             Thread err = new Thread(() -> {
                 try (BufferedReader r = new BufferedReader(
                         new InputStreamReader(gp.getErrorStream(), StandardCharsets.UTF_8))) {
@@ -210,29 +315,31 @@ public final class Helper {
             err.setDaemon(true);
             err.start();
             synchronized (Helper.class) {
-                grabCtl = gp.getOutputStream();
-                grabbed = false;
+                pad.grabCtl = gp.getOutputStream();
+                pad.grabbed = false;
             }
             try {
-                readEvents(ev, gp.getInputStream());
+                readEvents(pad, gp.getInputStream());
             } finally {
                 synchronized (Helper.class) {
-                    grabCtl = null;
-                    grabbed = false;
+                    pad.grabCtl = null;
+                    pad.grabbed = false;
                 }
                 gp.destroy();
             }
         } else {
             if (grabEnabled) log("grab tool not found - the lock screen will still see the controller");
-            try (FileInputStream in = new FileInputStream("/dev/input/" + ev)) {
-                readEvents(ev, in);
+            try (FileInputStream in = new FileInputStream("/dev/input/" + pad.ev)) {
+                readEvents(pad, in);
             }
         }
     }
 
-    private static void readEvents(String ev, InputStream in) throws IOException {
+    private static void readEvents(Pad pad, InputStream in) throws IOException {
         int hatX = 0;
         int hatY = 0;
+        boolean l2 = false;
+        boolean r2 = false;
         byte[] e = new byte[24]; // struct input_event on 64-bit kernels
         while (true) {
             readFully(in, e);
@@ -241,14 +348,35 @@ public final class Helper {
             int value = s32(e, 20);
             String b = null;
             if (type == 1 && value == 1) {
-                boolean xbox = Buttons.isXbox(sys(ev, "name")); // re-read: layout may change
-                b = Buttons.fromEvdevKey(code, xbox);
+                if (pad.layout.file.isEmpty()) {
+                    b = Buttons.fromEvdevKey(code, pad.swap);
+                } else {
+                    b = Buttons.fromAndroidKeyName(pad.layout.keys.get(code), pad.swap);
+                }
             } else if (type == 3 && code == 16) {          // ABS_HAT0X
                 if (value != 0 && value != hatX) b = value < 0 ? "LEFT" : "RIGHT";
                 hatX = value;
             } else if (type == 3 && code == 17) {          // ABS_HAT0Y
                 if (value != 0 && value != hatY) b = value < 0 ? "UP" : "DOWN";
                 hatY = value;
+            } else if (type == 3 && !pad.triggerKeys) {
+                // Analog-only triggers: count as a press once past halfway.
+                String axis = pad.layout.axes.get(code);
+                boolean left = "LTRIGGER".equals(axis) || "BRAKE".equals(axis);
+                boolean right = "RTRIGGER".equals(axis) || "GAS".equals(axis);
+                if (left || right) {
+                    int[] range = pad.ranges.get(code);
+                    int min = range != null ? range[0] : 0;
+                    int max = range != null ? range[1] : 255;
+                    boolean down = value > min + (max - min) / 2;
+                    if (left) {
+                        if (down && !l2) b = "L2";
+                        l2 = down;
+                    } else {
+                        if (down && !r2) b = "R2";
+                        r2 = down;
+                    }
+                }
             }
             if (b != null) onButton(b);
         }
@@ -264,7 +392,9 @@ public final class Helper {
             while (true) {
                 SystemClock.sleep(250);
                 synchronized (Helper.class) {
-                    if (wakeHint || grabbed || (grabEnabled && grabCtl != null && lockKnown && locked)) {
+                    boolean anyGrabbable = false;
+                    for (Pad p : pads.values()) if (p.grabCtl != null && !p.grabbed) anyGrabbable = true;
+                    if (wakeHint || grabbedAny || (grabEnabled && anyGrabbable && lockKnown && locked)) {
                         applyGrab(isLocked());
                     }
                     long at = wakeEventAt;
@@ -299,24 +429,43 @@ public final class Helper {
         return true; // unknown: assume on
     }
 
+    /** Hides (or releases) every connected controller. */
     private static synchronized void applyGrab(boolean want) {
-        if (!grabEnabled || grabCtl == null || want == grabbed) return;
-        try {
-            grabCtl.write(want ? 'G' : 'U');
-            grabCtl.flush();
-            grabbed = want;
-            log(want ? "controller hidden from the lock screen" : "controller released");
-        } catch (IOException e) {
-            log("couldn't " + (want ? "hide" : "release") + " the controller: " + e.getMessage());
+        if (!grabEnabled) return;
+        boolean changed = false;
+        for (Pad p : pads.values()) {
+            if (p.grabCtl == null || p.grabbed == want) continue;
+            try {
+                p.grabCtl.write(want ? 'G' : 'U');
+                p.grabCtl.flush();
+                p.grabbed = want;
+                changed = true;
+            } catch (IOException e) {
+                log("couldn't " + (want ? "hide" : "release") + " " + p.name + ": " + e.getMessage());
+            }
         }
+        recomputeGrabbed();
+        if (changed) log(want ? "controller hidden from the lock screen" : "controller released");
     }
 
-    /** Power key and lid events mean the screen may have locked or woken. */
+    private static void recomputeGrabbed() {
+        boolean any = false;
+        for (Pad p : pads.values()) if (p.grabbed) any = true;
+        grabbedAny = any;
+    }
+
+    /**
+     * Power key, wake gestures and lid events mean the screen may have locked or woken.
+     * Watches every non-controller device that can send KEY_POWER or SW_LID.
+     */
     private static void startWakeWatchers() {
         for (String ev : events()) {
-            String name = sys(ev, "name").toLowerCase(Locale.US);
-            if (!(name.contains("pwrkey") || name.contains("power") || name.contains("hall"))) continue;
-            if (!watched.add(ev)) continue;
+            if (isGamepad(ev)) continue;
+            boolean power = hasBit(sys(ev, "capabilities/key"), 116);
+            boolean lid = hasBit(sys(ev, "capabilities/sw"), 0);
+            if (!(power || lid) || !watched.add(ev)) continue;
+            log("watching for wake-ups: " + ev + " \"" + sys(ev, "name") + "\""
+                    + (power ? " (power)" : "") + (lid ? " (lid)" : ""));
             Thread t = new Thread(() -> {
                 byte[] e = new byte[24];
                 try (FileInputStream in = new FileInputStream("/dev/input/" + ev)) {
@@ -498,13 +647,21 @@ public final class Helper {
         String out = exec("/system/bin/dumpsys", "window");
         boolean showing = out.contains("isKeyguardShowing=true") || out.contains("mShowingLockscreen=true");
         boolean occluded = out.contains("mKeyguardOccluded=true");
+        // Android's lock screen lives on the main display (0). On multi-screen devices another
+        // screen can hold focus, so look at what's in front on the main display only.
         List<String> focus = new ArrayList<>();
-        int i = 0;
-        while ((i = out.indexOf("mCurrentFocus=", i)) >= 0) {
-            int end = out.indexOf('\n', i);
-            String f = out.substring(i + "mCurrentFocus=".length(), end < 0 ? out.length() : end).trim();
-            if (!f.isEmpty() && !"null".equals(f) && !focus.contains(f)) focus.add(f);
-            i = end < 0 ? out.length() : end;
+        String onMain = focusOnDisplay(exec("/system/bin/dumpsys", "window", "displays"), KeyInjector.MAIN_DISPLAY);
+        if (onMain != null) {
+            if (!onMain.isEmpty() && !"null".equals(onMain)) focus.add(onMain);
+        } else {
+            // Per-display info not found: fall back to every focused window (strictest).
+            int i = 0;
+            while ((i = out.indexOf("mCurrentFocus=", i)) >= 0) {
+                int end = out.indexOf('\n', i);
+                String f = out.substring(i + "mCurrentFocus=".length(), end < 0 ? out.length() : end).trim();
+                if (!f.isEmpty() && !"null".equals(f) && !focus.contains(f)) focus.add(f);
+                i = end < 0 ? out.length() : end;
+            }
         }
         boolean allSystemUi = !focus.isEmpty();
         for (String f : focus) {
@@ -514,9 +671,33 @@ public final class Helper {
             }
         }
         frontOk = showing && !occluded && allSystemUi;
-        frontFocus = occluded ? "covered by an app" : focus.isEmpty() ? "no focused window" : String.join(", ", focus);
+        frontFocus = occluded ? "covered by an app"
+                : (focus.isEmpty() ? "no focused window" : String.join(", ", focus))
+                + (onMain != null ? " on the main screen" : "");
         frontCheckedAt = now;
         return frontOk;
+    }
+
+    /** The focused window on one display, from `dumpsys window displays`, or null if not listed. */
+    private static String focusOnDisplay(String dump, int displayId) {
+        int current = -1;
+        for (String line : dump.split("\n")) {
+            int d = line.indexOf("Display: mDisplayId=");
+            if (d >= 0) {
+                int start = d + "Display: mDisplayId=".length();
+                int end = start;
+                while (end < line.length() && Character.isDigit(line.charAt(end))) end++;
+                try {
+                    current = Integer.parseInt(line.substring(start, end));
+                } catch (NumberFormatException e) {
+                    current = -1;
+                }
+                continue;
+            }
+            int f = line.indexOf("mCurrentFocus=");
+            if (f >= 0 && current == displayId) return line.substring(f + "mCurrentFocus=".length()).trim();
+        }
+        return null;
     }
 
     private static void keys(int... codes) {
@@ -536,6 +717,8 @@ public final class Helper {
         KeyInjector.press(fallbackCodes -> {
             List<String> cmd = new ArrayList<>();
             cmd.add("/system/bin/input");
+            cmd.add("-d");
+            cmd.add(String.valueOf(KeyInjector.MAIN_DISPLAY));
             cmd.add("keyevent");
             for (int c : fallbackCodes) cmd.add(String.valueOf(c));
             exec(cmd.toArray(new String[0]));

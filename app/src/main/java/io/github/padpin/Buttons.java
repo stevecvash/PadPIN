@@ -3,13 +3,13 @@ package io.github.padpin;
 import java.util.Locale;
 
 /**
- * Converts controller input into physical button names, independent of the Retroid
- * Xbox/Retro layout setting. Shared by the app (Android KeyEvents) and the helper
- * (raw Linux input events).
+ * Converts controller input into button names. Buttons follow Android's own names for each
+ * controller (the same ones the app's tests show), with one exception for Retroid handhelds.
  *
  * Measured on Retroid Pocket Duo firmware 1.0.0.157:
  *   Retro layout: device "Retroid Pocket Controller", face buttons report their printed letter.
- *   Xbox layout:  device "Xbox Wireless Controller", A<->B and X<->Y are swapped.
+ *   Xbox layout:  device "Xbox Wireless Controller" (vendor 0x2022), A<->B and X<->Y swapped,
+ *   so PadPIN swaps them back and the printed letters work in both layouts.
  */
 final class Buttons {
 
@@ -36,11 +36,40 @@ final class Buttons {
         }
     }
 
-    static boolean isXbox(String deviceName) {
-        return deviceName != null && deviceName.toLowerCase(Locale.US).contains("xbox");
+    /**
+     * Retroid handhelds in "Xbox" layout report A<->B and X<->Y swapped relative to their
+     * printed letters. Only these devices get the swap; real Xbox controllers are left alone.
+     */
+    static boolean retroidSwap(int vendorId, String deviceName) {
+        return vendorId == 0x2022 && deviceName != null
+                && deviceName.toLowerCase(Locale.US).contains("xbox");
     }
 
-    /** Raw Linux key code (from /dev/input) to physical button. */
+    /** Android key name from a key layout file (e.g. "BUTTON_A") to button, or null. */
+    static String fromAndroidKeyName(String name, boolean swap) {
+        if (name == null) return null;
+        switch (name) {
+            case "BUTTON_A": return swap ? "B" : "A";
+            case "BUTTON_B": return swap ? "A" : "B";
+            case "BUTTON_X": return swap ? "Y" : "X";
+            case "BUTTON_Y": return swap ? "X" : "Y";
+            case "BUTTON_L1": return "L1";
+            case "BUTTON_R1": return "R1";
+            case "BUTTON_L2": return "L2";
+            case "BUTTON_R2": return "R2";
+            case "BUTTON_THUMBL": return "L3";
+            case "BUTTON_THUMBR": return "R3";
+            case "BUTTON_START": return START;
+            case "BUTTON_SELECT": return SELECT;
+            case "DPAD_UP": return "UP";
+            case "DPAD_DOWN": return "DOWN";
+            case "DPAD_LEFT": return "LEFT";
+            case "DPAD_RIGHT": return "RIGHT";
+            default: return null;
+        }
+    }
+
+    /** Raw Linux key code to button, used only when no key layout file is available. */
     static String fromEvdevKey(int code, boolean xbox) {
         switch (code) {
             case 304: return xbox ? "B" : "A";   // BTN_SOUTH
@@ -63,7 +92,7 @@ final class Buttons {
         }
     }
 
-    /** Android KeyEvent code to physical button. */
+    /** Android KeyEvent code to button ({@code xbox} = apply the Retroid swap). */
     static String fromAndroidKey(int keyCode, boolean xbox) {
         switch (keyCode) {
             case 96: return xbox ? "B" : "A";    // BUTTON_A

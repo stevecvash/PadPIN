@@ -335,7 +335,8 @@ public class MainActivity extends Activity {
 
         // ---- Mapping
         LinearLayout mapCard = Ui.card(this, "Button digits",
-                "Matched by printed letter, so Xbox or Retro layout doesn't matter. "
+                "Button names follow Android's names for your controller (check them with the sequence "
+                        + "test). On Retroid handhelds they match the printed letters in both layouts. "
                         + "Start submits and Select clears, so they can't be digits.");
         String[] choices = {"\u2013", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"};
         LinearLayout gridRow = null;
@@ -630,7 +631,11 @@ public class MainActivity extends Activity {
         for (int id : InputDevice.getDeviceIds()) {
             InputDevice d = InputDevice.getDevice(id);
             if (d != null && !d.isVirtual() && isPadSource(d.getSources())) {
-                return (Buttons.isXbox(d.getName()) ? "Xbox" : "Retro") + " layout";
+                String n = d.getName();
+                if (d.getVendorId() == 0x2022) {
+                    return Buttons.retroidSwap(d.getVendorId(), n) ? "Retroid (Xbox layout)" : "Retroid (Retro layout)";
+                }
+                return n.length() > 28 ? n.substring(0, 27) + "\u2026" : n;
             }
         }
         return "No controller";
@@ -872,7 +877,9 @@ public class MainActivity extends Activity {
             boolean firstDown = e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0;
             if (seqTesting) {
                 if (firstDown) {
-                    String b = Buttons.fromAndroidKey(e.getKeyCode(), Buttons.isXbox(devName(e.getDevice())));
+                    InputDevice dev = e.getDevice();
+                    boolean swap = dev != null && Buttons.retroidSwap(dev.getVendorId(), dev.getName());
+                    String b = Buttons.fromAndroidKey(e.getKeyCode(), swap);
                     if (b != null) onSeqButton(b);
                 }
                 return true;
@@ -911,6 +918,12 @@ public class MainActivity extends Activity {
             if (seqTesting) {
                 if (rx != 0 && rx != Math.round(last[0])) onSeqButton(rx < 0 ? "LEFT" : "RIGHT");
                 if (ry != 0 && ry != Math.round(last[1])) onSeqButton(ry < 0 ? "UP" : "DOWN");
+                // Controllers whose L2/R2 are analog only (no key press): count past halfway.
+                InputDevice dev = e.getDevice();
+                boolean[] tk = dev != null ? dev.hasKeys(KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_R2)
+                        : new boolean[]{true, true};
+                if (!tk[0] && lt > 0.5f && last[2] <= 0.5f) onSeqButton("L2");
+                if (!tk[1] && rt > 0.5f && last[3] <= 0.5f) onSeqButton("R2");
             } else {
                 String dev = devLabel(e.getDevice());
                 if (rx != Math.round(last[0])) {
