@@ -10,13 +10,20 @@ the **Retroid Pocket Duo** (Android 16); see [Device support](#device-support). 
 
 Current version: **0.7.0 (beta)**
 
+**[Add to Obtainium](http://apps.obtainium.imranr.dev/redirect.html?r=obtainium://add/https://github.com/stevecvash/PadPIN)** · [Download the latest APK](../../releases/latest)
+
 > **AI disclosure:** PadPIN's code, documentation and icon were written with Claude, an AI
 > assistant made by Anthropic. See [AI disclosure](#ai-disclosure) for details.
 
 ## Install
 
 1. Install and start [Shizuku](https://shizuku.rikka.app/).
-2. Download the latest `PadPIN-v….apk` from [Releases](../../releases) and open it on your device.
+2. Install PadPIN, either way:
+   - **With [Obtainium](https://github.com/ImranR98/Obtainium)** (gets updates automatically):
+     [Add to Obtainium](http://apps.obtainium.imranr.dev/redirect.html?r=obtainium://add/https://github.com/stevecvash/PadPIN),
+     or add `https://github.com/stevecvash/PadPIN` as an app source by hand.
+   - **By hand:** download the latest `PadPIN-v….apk` from [Releases](../../releases) and open it
+     on your device.
 3. Follow [First-time setup](#first-time-setup) below.
 
 Each release lists the SHA-256 fingerprint of its signing certificate, so you can check that an
@@ -218,8 +225,9 @@ releases can't update existing installs. Never commit the key or put the passwor
    **Releases › Draft a new release › Choose a tag › type `v0.6.0` › Create new tag** (target:
    `main`), then publish. Or with git: `git tag v0.6.0 && git push origin v0.6.0`.
 4. The workflow checks that the tag matches the version, builds a signed APK, and attaches it with
-   a SHA-256 checksum. Versions starting with `0.` are marked as pre-releases. Watch progress in
-   the **Actions** tab; if a secret is missing, the run stops and names it.
+   a SHA-256 checksum. Tags with a suffix (e.g. `v0.8.0-rc1`) are marked as pre-releases, which
+   Obtainium skips unless users turn on *Include prereleases*. Watch progress in the **Actions**
+   tab; if a secret is missing, the run stops and names it.
 
 If a tag was created on the wrong commit, delete the release and the tag (**Releases › the
 release › Delete**, then **Tags › the tag › Delete**) and create it again.
